@@ -1,0 +1,569 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { EdgeTTS } from "@andresaya/edge-tts";
+import type {
+  SceneTiming,
+  ScriptSpec,
+  TimingData,
+  WordToken,
+} from "../src/core/types";
+import {
+  getStringFlag,
+  parseArgs,
+  probeDurationMs,
+  resolveProjectDir,
+} from "./shared";
+
+const FPS = 30;
+const WIDTH = 1920;
+const HEIGHT = 1080;
+
+const EDGE_VOICE_MAP: Record<string, string> = {
+  en: "en-US-AndrewMultilingualNeural",
+  id: "id-ID-ArdiNeural",
+  es: "es-ES-AlvaroNeural",
+  fr: "fr-FR-HenriNeural",
+  de: "de-DE-ConradNeural",
+  ja: "ja-JP-KeitaNeural",
+  ko: "ko-KR-InJoonNeural",
+  zh: "zh-CN-YunxiNeural",
+  pt: "pt-BR-AntonioNeural",
+  hi: "hi-IN-MadhurNeural",
+  ar: "ar-SA-HamedNeural",
+  it: "it-IT-DiegoNeural",
+  nl: "nl-NL-MaartenNeural",
+};
+
+const OPENAI_DEFAULT_VOICE = "onyx";
+const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"; // George (editorial warm)
+const GEMINI_DEFAULT_VOICE = "Charon";
+
+function alignWordsProportionally(text: string, totalMs: number): WordToken[] {
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+  if (words.length === 0) return [];
+
+  const padStart = Math.min(40, Math.floor(totalMs * 0.03));
+  const usableMs = Math.max(100, totalMs - padStart * 2);
+  const weights = words.map((w) => Math.max(1, w.replace(/[^\p{L}\p{N}]/gu, "").length) + 1.5);
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+
+  let cursor = padStart;
+  return words.map((word, idx) => {
+    const share = (weights[idx] / weightSum) * usableMs;
+    const startMs = Math.round(cursor);
+    const endMs =
+      idx === words.length - 1
+        ? Math.max(startMs + 60, totalMs - padStart)
+        : Math.max(startMs + 50, Math.round(cursor + share));
+    cursor += share;
+    return { text: word, startMs, endMs };
+  });
+}
+
+async function toBuffer(audio: unknown): Promise<Buffer> {
+  if (Buffer.isBuffer(audio)) return audio;
+  if (audio instanceof Uint8Array) return Buffer.from(audio);
+  if (audio && typeof (audio as Blob).arrayBuffer === "function") {
+    return Buffer.from(await (audio as Blob).arrayBuffer());
+  }
+  throw new Error("Unsupported audio buffer type from TTS provider.");
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function synthesizeEdge(
+  text: string,
+  voice: string,
+  outPath: string
+): Promise<{ durationMs: number; words: WordToken[] }> {
+  let result: Awaited<ReturnType<EdgeTTS["generate"]>> | undefined;
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const tts = new EdgeTTS();
+      result = await tts.generate(text, voice);
+      break;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isRetryable = msg.includes("429") || msg.includes("HANDSHAKE") || msg.includes("ECONNRESET");
+      if (!isRetryable || attempt === 3) {
+        throw err;
+      }
+      const backoffMs = 1500 * Math.pow(2, attempt);
+      console.warn(`[odin-vc:tts] Edge TTS rate-limited (${msg}); retrying in ${backoffMs}ms...`);
+      await sleep(backoffMs);
+    }
+  }
+
+  if (!result) {
+    throw lastErr ?? new Error("Edge TTS failed after retries.");
+  }
+
+  const buf = await toBuffer(result.audio);
+  fs.writeFileSync(outPath, buf);
+
+  const durationMs = probeDurationMs(outPath);
+  const rawBounds = Array.isArray(result.wordBoundaries) ? result.wordBoundaries : [];
+
+  if (rawBounds.length === 0) {
+    return { durationMs, words: alignWordsProportionally(text, durationMs) };
+  }
+
+  const rawMax = Math.max(
+    ...rawBounds.map((wb) => (Number(wb.offset) || 0) + (Number(wb.duration) || 0))
+  );
+
+  // Edge TTS WebSocket reports 100ns ticks (10,000 ticks per ms); guard if already ms
+  const divisor = rawMax > durationMs * 50 ? 10_000 : 1;
+
+  const words: WordToken[] = rawBounds
+    .map((wb) => {
+      const startMs = Math.max(0, Math.round((Number(wb.offset) || 0) / divisor));
+      const durMs = Math.max(40, Math.round((Number(wb.duration) || 0) / divisor));
+      return {
+        text: String(wb.text ?? "").trim(),
+        startMs,
+        endMs: Math.min(durationMs, startMs + durMs),
+      };
+    })
+    .filter((w) => w.text.length > 0 && w.endMs > w.startMs);
+
+  const maxEnd = words.length > 0 ? Math.max(...words.map((w) => w.endMs)) : 0;
+  if (words.length === 0 || maxEnd < durationMs * 0.15 || maxEnd > durationMs * 1.3) {
+    return { durationMs, words: alignWordsProportionally(text, durationMs) };
+  }
+
+  return { durationMs, words };
+}
+
+async function synthesizeElevenLabs(
+  text: string,
+  voice: string,
+  outPath: string
+): Promise<{ durationMs: number; words: WordToken[] }> {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) {
+    throw new Error("ELEVENLABS_API_KEY is required when using provider 'elevenlabs'.");
+  }
+
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/with-timestamps`;
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: {
+      "xi-api-key": apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      text,
+      model_id: "eleven_multilingual_v2",
+      output_format: "mp3_44100_128",
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`ElevenLabs TTS failed (${resp.status}): ${await resp.text()}`);
+  }
+
+  const data = (await resp.json()) as {
+    audio_base64: string;
+    alignment?: {
+      characters: string[];
+      character_start_times_seconds: number[];
+      character_end_times_seconds: number[];
+    };
+  };
+
+  fs.writeFileSync(outPath, Buffer.from(data.audio_base64, "base64"));
+  const durationMs = probeDurationMs(outPath);
+
+  const align = data.alignment;
+  if (!align || !align.characters?.length) {
+    return { durationMs, words: alignWordsProportionally(text, durationMs) };
+  }
+
+  const words: WordToken[] = [];
+  let buf = "";
+  let wordStart = -1;
+  let wordEnd = 0;
+
+  for (let i = 0; i < align.characters.length; i++) {
+    const ch = align.characters[i];
+    const s = Math.round((align.character_start_times_seconds[i] ?? 0) * 1000);
+    const e = Math.round((align.character_end_times_seconds[i] ?? 0) * 1000);
+
+    if (/\s/.test(ch)) {
+      if (buf.length > 0) {
+        words.push({ text: buf, startMs: wordStart, endMs: Math.max(wordStart + 40, wordEnd) });
+        buf = "";
+        wordStart = -1;
+      }
+    } else {
+      if (wordStart === -1) wordStart = s;
+      wordEnd = e;
+      buf += ch;
+    }
+  }
+  if (buf.length > 0 && wordStart !== -1) {
+    words.push({ text: buf, startMs: wordStart, endMs: Math.max(wordStart + 40, wordEnd) });
+  }
+
+  return {
+    durationMs,
+    words: words.length > 0 ? words : alignWordsProportionally(text, durationMs),
+  };
+}
+
+async function synthesizeOpenAI(
+  text: string,
+  voice: string,
+  outPath: string
+): Promise<{ durationMs: number; words: WordToken[] }> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    throw new Error("OPENAI_API_KEY is required when using provider 'openai'.");
+  }
+
+  const resp = await fetch("https://api.openai.com/v1/audio/speech", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "gpt-4o-mini-tts",
+      voice,
+      input: text,
+      response_format: "mp3",
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`OpenAI TTS failed (${resp.status}): ${await resp.text()}`);
+  }
+
+  fs.writeFileSync(outPath, Buffer.from(await resp.arrayBuffer()));
+  const durationMs = probeDurationMs(outPath);
+
+  // Optional word-level timing via Whisper transcription
+  try {
+    const form = new FormData();
+    form.append("file", new Blob([fs.readFileSync(outPath)], { type: "audio/mpeg" }), "scene.mp3");
+    form.append("model", "whisper-1");
+    form.append("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", "word");
+
+    const tr = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+
+    if (tr.ok) {
+      const json = (await tr.json()) as {
+        words?: Array<{ word: string; start: number; end: number }>;
+      };
+      if (Array.isArray(json.words) && json.words.length > 0) {
+        return {
+          durationMs,
+          words: json.words.map((w) => ({
+            text: w.word.trim(),
+            startMs: Math.round(w.start * 1000),
+            endMs: Math.max(Math.round(w.start * 1000) + 40, Math.round(w.end * 1000)),
+          })),
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly to proportional alignment
+  }
+
+  return { durationMs, words: alignWordsProportionally(text, durationMs) };
+}
+
+async function synthesizeGemini(
+  text: string,
+  voice: string,
+  outPath: string
+): Promise<{ durationMs: number; words: WordToken[] }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is required when using provider 'gemini'.");
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voice },
+          },
+        },
+      },
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`Gemini TTS failed (${resp.status}): ${await resp.text()}`);
+  }
+
+  const data = (await resp.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ inlineData?: { data: string; mimeType?: string } }> };
+    }>;
+  };
+  const inline = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+  if (!inline?.data) {
+    throw new Error("Gemini TTS response missing inline audio data.");
+  }
+
+  const rawPcmPath = `${outPath}.pcm`;
+  fs.writeFileSync(rawPcmPath, Buffer.from(inline.data, "base64"));
+
+  const ff = spawnSync("ffmpeg", [
+    "-y",
+    "-f",
+    "s16le",
+    "-ar",
+    "24000",
+    "-ac",
+    "1",
+    "-i",
+    rawPcmPath,
+    "-c:a",
+    "libmp3lame",
+    "-b:a",
+    "192k",
+    outPath,
+  ]);
+  fs.rmSync(rawPcmPath, { force: true });
+
+  if (ff.status !== 0) {
+    throw new Error(`ffmpeg failed converting Gemini PCM audio: ${ff.stderr?.toString()}`);
+  }
+
+  const durationMs = probeDurationMs(outPath);
+  return { durationMs, words: alignWordsProportionally(text, durationMs) };
+}
+
+function concatAndNormalizeScenes(
+  sceneFiles: Array<{ path: string; pauseAfterMs: number }>,
+  outMp3: string
+): void {
+  const args: string[] = ["-y"];
+  const filterInputs: string[] = [];
+  let inputIdx = 0;
+
+  for (let i = 0; i < sceneFiles.length; i++) {
+    const item = sceneFiles[i];
+    args.push("-i", item.path);
+    args.push("-f", "lavfi", "-t", (item.pauseAfterMs / 1000).toFixed(3), "-i", "anullsrc=r=44100:cl=mono");
+
+    filterInputs.push(`[${inputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[s${i}]`);
+    filterInputs.push(`[${inputIdx + 1}:a]aformat=sample_fmts=fltp:channel_layouts=mono[p${i}]`);
+    inputIdx += 2;
+  }
+
+  const concatChain = sceneFiles.map((_, i) => `[s${i}][p${i}]`).join("");
+  const filterComplex = `${filterInputs.join(";")};${concatChain}concat=n=${sceneFiles.length * 2}:v=0:a=1[raw];[raw]loudnorm=I=-16:TP=-1.5:LRA=11[out]`;
+
+  args.push(
+    "-filter_complex",
+    filterComplex,
+    "-map",
+    "[out]",
+    "-c:a",
+    "libmp3lame",
+    "-ar",
+    "44100",
+    "-b:a",
+    "192k",
+    outMp3
+  );
+
+  const res = spawnSync("ffmpeg", args, { encoding: "utf8" });
+  if (res.status !== 0) {
+    throw new Error(`ffmpeg concat/loudnorm failed:\n${res.stderr}`);
+  }
+}
+
+async function main() {
+  const { flags } = parseArgs(process.argv.slice(2));
+  const projectDir = resolveProjectDir(flags);
+  const scriptPath = path.join(projectDir, "script.json");
+
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error(`script.json not found at ${scriptPath}`);
+  }
+
+  const spec = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as ScriptSpec;
+  if (!Array.isArray(spec.scenes) || spec.scenes.length === 0) {
+    throw new Error("script.json must contain a non-empty scenes array.");
+  }
+
+  const provider = (
+    getStringFlag(flags, "provider") ||
+    process.env.ODIN_VC_TTS_PROVIDER ||
+    "edge"
+  ).toLowerCase();
+
+  const language = (spec.language || "en").toLowerCase().split("-")[0];
+  const defaultVoice =
+    provider === "elevenlabs"
+      ? ELEVENLABS_DEFAULT_VOICE
+      : provider === "openai"
+        ? OPENAI_DEFAULT_VOICE
+        : provider === "gemini"
+          ? GEMINI_DEFAULT_VOICE
+          : EDGE_VOICE_MAP[language] ?? EDGE_VOICE_MAP.en;
+
+  const voice = getStringFlag(flags, "voice") || spec.voice || defaultVoice;
+
+  console.log(`[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}`);
+
+  const tempDir = path.join(projectDir, ".tts-tmp");
+  fs.mkdirSync(tempDir, { recursive: true });
+
+  const sceneArtifacts: Array<{
+    path: string;
+    pauseAfterMs: number;
+    durationMs: number;
+    words: WordToken[];
+  }> = [];
+
+  try {
+    for (let i = 0; i < spec.scenes.length; i++) {
+      const scene = spec.scenes[i];
+      const ext = provider === "edge" ? "audio" : "mp3";
+      const outPath = path.join(tempDir, `scene-${String(i).padStart(2, "0")}.${ext}`);
+      const pauseAfterMs =
+        typeof scene.pauseAfterMs === "number"
+          ? scene.pauseAfterMs
+          : i === spec.scenes.length - 1
+            ? 600
+            : 300;
+
+      console.log(`[odin-vc:tts] Synthesizing scene ${i + 1}/${spec.scenes.length}: ${scene.id}`);
+
+      let synthesized: { durationMs: number; words: WordToken[] };
+      if (provider === "edge") {
+        if (i > 0) await sleep(500);
+        synthesized = await synthesizeEdge(scene.narration, voice, outPath);
+      } else if (provider === "elevenlabs") {
+        synthesized = await synthesizeElevenLabs(scene.narration, voice, outPath);
+      } else if (provider === "openai") {
+        synthesized = await synthesizeOpenAI(scene.narration, voice, outPath);
+      } else if (provider === "gemini") {
+        synthesized = await synthesizeGemini(scene.narration, voice, outPath);
+      } else {
+        throw new Error(`Unsupported TTS provider "${provider}". Use edge|elevenlabs|openai|gemini.`);
+      }
+
+      sceneArtifacts.push({
+        path: outPath,
+        pauseAfterMs,
+        durationMs: synthesized.durationMs,
+        words: synthesized.words,
+      });
+    }
+
+    const narrationPath = path.join(projectDir, "narration.mp3");
+    concatAndNormalizeScenes(sceneArtifacts, narrationPath);
+    const finalDurationMs = probeDurationMs(narrationPath);
+    const totalFrames = Math.ceil((finalDurationMs / 1000) * FPS);
+
+    // Build contiguous frame-locked scene timings
+    const scenes: SceneTiming[] = [];
+    const allWords: WordToken[] = [];
+    let cursorMs = 0;
+    let cursorFrame = 0;
+
+    for (let i = 0; i < spec.scenes.length; i++) {
+      const src = spec.scenes[i];
+      const art = sceneArtifacts[i];
+      const sceneStartMs = cursorMs;
+      const sceneSpanMs = art.durationMs + art.pauseAfterMs;
+      const sceneEndMs =
+        i === spec.scenes.length - 1
+          ? Math.max(sceneStartMs + art.durationMs, finalDurationMs)
+          : sceneStartMs + sceneSpanMs;
+
+      const startFrame = cursorFrame;
+      const durationInFrames =
+        i === spec.scenes.length - 1
+          ? Math.max(15, totalFrames - startFrame)
+          : Math.max(15, Math.round((sceneEndMs / 1000) * FPS) - startFrame);
+
+      const shiftedWords: WordToken[] = art.words.map((w) => ({
+        text: w.text,
+        startMs: sceneStartMs + w.startMs,
+        endMs: sceneStartMs + w.endMs,
+      }));
+
+      allWords.push(...shiftedWords);
+
+      scenes.push({
+        id: src.id,
+        index: i,
+        title: src.title,
+        eyebrow: src.eyebrow,
+        narration: src.narration,
+        startMs: sceneStartMs,
+        endMs: sceneEndMs,
+        startFrame,
+        durationInFrames,
+        pauseAfterMs: art.pauseAfterMs,
+        words: shiftedWords,
+      });
+
+      cursorMs = sceneEndMs;
+      cursorFrame = startFrame + durationInFrames;
+    }
+
+    const timing: TimingData = {
+      slug: spec.slug,
+      title: spec.title,
+      topicTag: spec.topicTag,
+      language,
+      voice,
+      provider,
+      palette: spec.palette ?? "paper",
+      accentColor: spec.accentColor,
+      fps: FPS,
+      width: WIDTH,
+      height: HEIGHT,
+      totalDurationMs: finalDurationMs,
+      totalFrames,
+      scenes,
+      words: allWords,
+    };
+
+    const timingPath = path.join(projectDir, "timing.json");
+    fs.writeFileSync(timingPath, JSON.stringify(timing, null, 2));
+
+    console.log(
+      `[odin-vc:tts] Done -> ${(finalDurationMs / 1000).toFixed(2)}s (${totalFrames} frames, ${allWords.length} words)`
+    );
+    console.log(`[odin-vc:tts] Audio:  ${narrationPath}`);
+    console.log(`[odin-vc:tts] Timing: ${timingPath}`);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error("[odin-vc:tts] Error:", err);
+  process.exit(1);
+});

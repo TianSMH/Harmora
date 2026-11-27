@@ -1,0 +1,59 @@
+{
+  "slug": "how-https-works",
+  "title": "How HTTPS Works in 60 Seconds",
+  "topicTag": "WEB SECURITY · EXPLAINER",
+  "language": "en",
+  "palette": "paper",
+  "accentColor": "cobalt",
+  "bgm": true,
+  "scenes": [
+    {
+      "id": "hook",
+      "title": "The Open Wire",
+      "eyebrow": "01 · THE QUESTION",
+      "narration": "Every time you enter a password or card number online, your data crosses dozens of unknown routers. So how does nobody steal it?",
+      "visualBeat": "Bold kinetic headline 'HOW HTTPS WORKS' with an animated packet path hopping across three geometric router nodes.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "plaintext",
+      "title": "Plaintext HTTP Risk",
+      "eyebrow": "02 · THE PROBLEM",
+      "narration": "Without encryption, plain HTTP sends every message out in the open. Anyone snooping on public Wi-Fi can intercept logins, cookies, and private requests.",
+      "visualBeat": "Split comparison: HTTP port 80 raw readable payload exposed to an intercepting eye node on the wire.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "asymmetric",
+      "title": "Public & Private Keys",
+      "eyebrow": "03 · ASYMMETRIC LOCK",
+      "narration": "HTTPS stops that with a clever two-key handshake. The server shares a public key—a padlock anyone can snap shut, but only its private key opens.",
+      "visualBeat": "Two-column SVG diagram: Browser locks secret with green/cobalt Public Padlock while Server holds Private Key.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "certificate",
+      "title": "Certificate Trust",
+      "eyebrow": "04 · IDENTITY PROOF",
+      "narration": "To prevent fake servers, your browser verifies a digital certificate signed by a trusted authority, confirming you're talking to the real site.",
+      "visualBeat": "Certificate Authority chain verification badge snapping into verified state with crisp Swiss checkmarks.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "symmetric",
+      "title": "The Encrypted Tunnel",
+      "eyebrow": "05 · SESSION TUNNEL",
+      "narration": "Once verified, both sides lock in a temporary shared session key. From there, every single byte flows through a fast, encrypted AES tunnel.",
+      "visualBeat": "Browser and Server connected by a sealed geometric tunnel transforming readable bytes into scrambled ciphertext blocks.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "takeaway",
+      "title": "HTTPS Summary",
+      "eyebrow": "06 · TAKEAWAY",
+      "narration": "Public keys verify identity and exchange secrets. A shared symmetric key protects every packet after. That is HTTPS in sixty seconds.",
+      "visualBeat": "3-column Swiss summary grid: 01 Verify Identity -> 02 Exchange Key -> 03 Encrypt Everything.",
+      "pauseAfterMs": 650
+    }
+  ]
+}

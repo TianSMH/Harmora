@@ -1,0 +1,73 @@
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { SKILL_DIR, ensureRuntime } from "./setup-runtime.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+
+function printUsage() {
+  console.log(`OdinVC CLI
+
+Usage:
+  node skills/odin-vc/scripts/odin-vc.mjs <command> [options]
+
+Commands:
+  setup     Install/sync the cached Remotion runtime & Chromium
+  tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
+  qa        Run tsc, audio sync checks, and export keyframe PNG stills
+  render    Render final 1920x1080 H.264/AAC MP4
+`);
+}
+
+const [, , command, ...rest] = process.argv;
+
+if (!command || command === "--help" || command === "-h") {
+  printUsage();
+  process.exit(0);
+}
+
+function parseFlagValue(args, flag) {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) {
+    return args[idx + 1];
+  }
+  return undefined;
+}
+
+if (command === "setup") {
+  const runtimeDir = ensureRuntime({
+    cacheDir: parseFlagValue(rest, "--cache-dir"),
+    forceInstall: rest.includes("--force"),
+    skipBrowser: rest.includes("--skip-browser"),
+  });
+  console.log(`[odin-vc] Setup complete: ${runtimeDir}`);
+  process.exit(0);
+}
+
+const allowed = new Set(["tts", "qa", "render"]);
+if (!allowed.has(command)) {
+  console.error(`[odin-vc] Unknown command: ${command}`);
+  printUsage();
+  process.exit(1);
+}
+
+const runtimeDir = ensureRuntime({
+  cacheDir: parseFlagValue(rest, "--cache-dir"),
+  skipBrowser: command === "tts",
+  quiet: true,
+});
+
+const tsxCli = path.join(runtimeDir, "node_modules", "tsx", "dist", "cli.mjs");
+const targetScript = path.join(runtimeDir, "scripts", `${command}.ts`);
+
+const res = spawnSync(process.execPath, [tsxCli, targetScript, ...rest], {
+  cwd: process.cwd(),
+  stdio: "inherit",
+  env: {
+    ...process.env,
+    ODIN_VC_RUNTIME_DIR: runtimeDir,
+    ODIN_VC_SKILL_DIR: SKILL_DIR,
+  },
+});
+
+process.exit(res.status ?? 1);

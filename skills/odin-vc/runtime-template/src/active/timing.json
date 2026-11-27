@@ -1,0 +1,30 @@
+{
+  "slug": "placeholder",
+  "title": "OdinVC Placeholder",
+  "topicTag": "ODIN VC",
+  "language": "en",
+  "voice": "en-US-AndrewMultilingualNeural",
+  "provider": "edge",
+  "palette": "paper",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "totalDurationMs": 3000,
+  "totalFrames": 90,
+  "scenes": [
+    {
+      "id": "intro",
+      "index": 0,
+      "title": "Placeholder Scene",
+      "eyebrow": "ODIN VC",
+      "narration": "OdinVC placeholder composition.",
+      "startMs": 0,
+      "endMs": 3000,
+      "startFrame": 0,
+      "durationInFrames": 90,
+      "pauseAfterMs": 0,
+      "words": []
+    }
+  ],
+  "words": []
+}
