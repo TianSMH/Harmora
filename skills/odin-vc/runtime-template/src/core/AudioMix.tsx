@@ -1,31 +1,102 @@
 import { Audio, Sequence, interpolate, staticFile, useVideoConfig } from "remotion";
+import type { CinemaMood } from "./palettes";
 import type { AudioMixProps } from "./types";
+
+type StemKey = "curiosity" | "alert" | "uplift";
+
+function moodToStem(mood: CinemaMood): StemKey {
+  if (mood === "alert") return "alert";
+  if (mood === "tunnel" || mood === "sunrise") return "uplift";
+  return "curiosity";
+}
+
+function getStemWeights(
+  frame: number,
+  segments: Array<{ startFrame: number; mood: CinemaMood }>,
+  crossfadeFrames: number
+): Record<StemKey, number> {
+  const weights: Record<StemKey, number> = { curiosity: 1, alert: 0, uplift: 0 };
+  if (segments.length === 0) return weights;
+
+  const sorted = [...segments].sort((a, b) => a.startFrame - b.startFrame);
+  let activeIdx = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    if (frame >= sorted[i].startFrame) activeIdx = i;
+    else break;
+  }
+
+  const currStem = moodToStem(sorted[activeIdx].mood);
+  if (activeIdx === 0) {
+    return {
+      curiosity: currStem === "curiosity" ? 1 : 0,
+      alert: currStem === "alert" ? 1 : 0,
+      uplift: currStem === "uplift" ? 1 : 0,
+    };
+  }
+
+  const prevStem = moodToStem(sorted[activeIdx - 1].mood);
+  const elapsed = frame - sorted[activeIdx].startFrame;
+  const t = Math.max(0, Math.min(1, elapsed / Math.max(1, crossfadeFrames)));
+
+  weights.curiosity = 0;
+  weights.alert = 0;
+  weights.uplift = 0;
+
+  if (prevStem === currStem) {
+    weights[currStem] = 1;
+  } else {
+    weights[prevStem] = 1 - t;
+    weights[currStem] = t;
+  }
+  return weights;
+}
 
 export const AudioMix = ({
   timing,
-  narrationSrc = "active/narration.mp3",
+  narrationSrc,
   sfxCues = [],
   bgm = true,
   bgmVolume = 0.14,
+  moodSegments,
 }: AudioMixProps) => {
   const { fps, durationInFrames } = useVideoConfig();
+  const resolvedNarrationSrc =
+    narrationSrc ?? `${(timing.assetPrefix ?? "active").replace(/^\/+|\/+$/g, "")}/narration.mp3`;
+  const sfxFrames = Math.max(45, Math.round(fps * 1.5));
+  const fadeInFrames = Math.round(fps * 0.8);
+  const fadeOutFrames = Math.round(fps * 1.2);
+  const crossfadeFrames = Math.round(fps * 0.8);
 
-  const resolveBgmFile = () => {
-    if (typeof bgm === "string" && bgm.trim().length > 0) {
-      return staticFile(bgm);
-    }
-    return staticFile("assets/bgm/editorial-pulse.wav");
+  const envelopeAt = (frame: number) => {
+    const fadeIn = interpolate(frame, [0, fadeInFrames], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const fadeOut = interpolate(
+      frame,
+      [Math.max(0, durationInFrames - fadeOutFrames), durationInFrames],
+      [1, 0],
+      { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+    );
+    const currentMs = (frame / fps) * 1000;
+    const speaking = timing.words.some(
+      (w) => currentMs >= w.startMs - 80 && currentMs <= w.endMs + 140
+    );
+    const ducked = speaking ? bgmVolume * 0.56 : bgmVolume;
+    return ducked * fadeIn * fadeOut;
   };
+
+  const useMultiStem = bgm === true && Array.isArray(moodSegments) && moodSegments.length > 0;
 
   return (
     <>
-      <Audio src={staticFile(narrationSrc)} volume={1} />
+      <Audio src={staticFile(resolvedNarrationSrc)} volume={1} />
 
       {sfxCues.map((cue, idx) => (
         <Sequence
           key={`${cue.sound}-${cue.frame}-${idx}`}
           from={Math.max(0, cue.frame)}
-          durationInFrames={45}
+          durationInFrames={sfxFrames}
         >
           <Audio
             src={staticFile(`assets/sfx/${cue.sound}.wav`)}
@@ -34,28 +105,29 @@ export const AudioMix = ({
         </Sequence>
       ))}
 
-      {bgm ? (
+      {bgm && useMultiStem ? (
+        <>
+          {(["curiosity", "alert", "uplift"] as const).map((stem) => (
+            <Audio
+              key={stem}
+              loop
+              src={staticFile(`assets/bgm/stem-${stem}.wav`)}
+              volume={(frame) => {
+                const weights = getStemWeights(frame, moodSegments!, crossfadeFrames);
+                return envelopeAt(frame) * weights[stem];
+              }}
+            />
+          ))}
+        </>
+      ) : bgm ? (
         <Audio
           loop
-          src={resolveBgmFile()}
-          volume={(frame) => {
-            const fadeIn = interpolate(frame, [0, 24], [0, 1], {
-              extrapolateLeft: "clamp",
-              extrapolateRight: "clamp",
-            });
-            const fadeOut = interpolate(
-              frame,
-              [Math.max(0, durationInFrames - 36), durationInFrames],
-              [1, 0],
-              { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-            );
-            const currentMs = (frame / fps) * 1000;
-            const speaking = timing.words.some(
-              (w) => currentMs >= w.startMs - 80 && currentMs <= w.endMs + 140
-            );
-            const ducked = speaking ? bgmVolume * 0.58 : bgmVolume;
-            return ducked * fadeIn * fadeOut;
-          }}
+          src={
+            typeof bgm === "string" && bgm.trim().length > 0
+              ? staticFile(bgm)
+              : staticFile("assets/bgm/editorial-pulse.wav")
+          }
+          volume={(frame) => envelopeAt(frame)}
         />
       ) : null}
     </>

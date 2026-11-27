@@ -1,4 +1,7 @@
+import type { CinemaMood } from "./palettes";
+
 export type PaletteMode = "paper" | "ink";
+export type VideoFormat = "16:9" | "9:16";
 
 export interface WordToken {
   text: string;
@@ -29,6 +32,7 @@ export interface TimingData {
   provider: string;
   palette: PaletteMode;
   accentColor?: string;
+  assetPrefix?: string;
   fps: number;
   width: number;
   height: number;
@@ -38,7 +42,29 @@ export interface TimingData {
   words: WordToken[];
 }
 
-export type SfxName = "tick" | "whoosh" | "chime" | "click" | "pop" | "impact";
+export interface WebMediaItem {
+  id: string;
+  type: "image" | "video" | "commentary";
+  localFile?: string;
+  sourceUrl: string;
+  title: string;
+  author?: string;
+  license?: string;
+  quote?: string;
+  attribution: string;
+}
+
+export type SfxName =
+  | "tick"
+  | "whoosh"
+  | "chime"
+  | "click"
+  | "pop"
+  | "impact"
+  | "lock-clunk"
+  | "shatter"
+  | "paper-snap"
+  | "riser-whoosh";
 
 export interface SfxCue {
   frame: number;
@@ -52,6 +78,7 @@ export interface AudioMixProps {
   sfxCues?: SfxCue[];
   bgm?: boolean | string;
   bgmVolume?: number;
+  moodSegments?: Array<{ startFrame: number; mood: CinemaMood }>;
 }
 
 export interface ScriptScene {

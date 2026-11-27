@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { EdgeTTS } from "@andresaya/edge-tts";
@@ -36,19 +37,127 @@ const EDGE_VOICE_MAP: Record<string, string> = {
 };
 
 const OPENAI_DEFAULT_VOICE = "onyx";
-const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"; // George (editorial warm)
+const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 const GEMINI_DEFAULT_VOICE = "Charon";
 
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normAlphaNum(str: string): string {
+  return str.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function tokenizeScriptWords(narration: string): string[] {
+  // Split whitespace and also split em-dash joined words ("key—a" -> "key—", "a")
+  const raw = narration.trim().split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (const token of raw) {
+    if (token.includes("—")) {
+      const parts = token.split("—");
+      for (let i = 0; i < parts.length; i++) {
+        const piece = i < parts.length - 1 ? `${parts[i]}—` : parts[i];
+        if (piece.length > 0) out.push(piece);
+      }
+    } else {
+      out.push(token);
+    }
+  }
+  return out;
+}
+
+export function restorePunctuation(
+  rawWords: WordToken[],
+  originalNarration: string
+): WordToken[] {
+  if (rawWords.length === 0) return rawWords;
+  const scriptTokens = tokenizeScriptWords(originalNarration);
+  if (scriptTokens.length === 0) return rawWords;
+
+  const restored: WordToken[] = [];
+  let rIdx = 0;
+
+  for (let sIdx = 0; sIdx < scriptTokens.length && rIdx < rawWords.length; sIdx++) {
+    const sTok = scriptTokens[sIdx];
+    const sNorm = normAlphaNum(sTok);
+    if (!sNorm) continue;
+
+    // 1. Check direct or ±2 lookahead single-token match
+    let matchedSingle = -1;
+    for (let look = 0; look <= 2 && rIdx + look < rawWords.length; look++) {
+      const rNorm = normAlphaNum(rawWords[rIdx + look].text);
+      if (rNorm === sNorm) {
+        matchedSingle = rIdx + look;
+        break;
+      }
+    }
+
+    if (matchedSingle !== -1) {
+      // Emit any skipped raw tokens before match cleanly
+      while (rIdx < matchedSingle) {
+        restored.push(rawWords[rIdx]);
+        rIdx++;
+      }
+      restored.push({
+        text: sTok,
+        startMs: rawWords[rIdx].startMs,
+        endMs: rawWords[rIdx].endMs,
+      });
+      rIdx++;
+      continue;
+    }
+
+    // 2. Check 2-token or 3-token merge (e.g. "two" + "key" -> "two-key", "Wi" + "Fi" -> "Wi-Fi")
+    let mergedSpan = 0;
+    let combined = "";
+    for (let k = 0; k < 3 && rIdx + k < rawWords.length; k++) {
+      combined += normAlphaNum(rawWords[rIdx + k].text);
+      if (combined === sNorm) {
+        mergedSpan = k + 1;
+        break;
+      }
+    }
+
+    if (mergedSpan > 1) {
+      restored.push({
+        text: sTok,
+        startMs: rawWords[rIdx].startMs,
+        endMs: rawWords[rIdx + mergedSpan - 1].endMs,
+      });
+      rIdx += mergedSpan;
+      continue;
+    }
+
+    // 3. Fallback: keep raw token timing, apply punctuation if prefix matches
+    const rCurr = rawWords[rIdx];
+    const rNorm = normAlphaNum(rCurr.text);
+    if (rNorm && (sNorm.startsWith(rNorm) || rNorm.startsWith(sNorm))) {
+      restored.push({
+        text: sTok,
+        startMs: rCurr.startMs,
+        endMs: rCurr.endMs,
+      });
+    } else {
+      restored.push(rCurr);
+    }
+    rIdx++;
+  }
+
+  while (rIdx < rawWords.length) {
+    restored.push(rawWords[rIdx]);
+    rIdx++;
+  }
+
+  return restored;
+}
+
 function alignWordsProportionally(text: string, totalMs: number): WordToken[] {
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0);
+  const words = tokenizeScriptWords(text);
   if (words.length === 0) return [];
 
   const padStart = Math.min(40, Math.floor(totalMs * 0.03));
   const usableMs = Math.max(100, totalMs - padStart * 2);
-  const weights = words.map((w) => Math.max(1, w.replace(/[^\p{L}\p{N}]/gu, "").length) + 1.5);
+  const weights = words.map((w) => Math.max(1, normAlphaNum(w).length) + 1.5);
   const weightSum = weights.reduce((a, b) => a + b, 0);
 
   let cursor = padStart;
@@ -73,13 +182,10 @@ async function toBuffer(audio: unknown): Promise<Buffer> {
   throw new Error("Unsupported audio buffer type from TTS provider.");
 }
 
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function synthesizeEdge(
   text: string,
   voice: string,
+  rate: string,
   outPath: string
 ): Promise<{ durationMs: number; words: WordToken[] }> {
   let result: Awaited<ReturnType<EdgeTTS["generate"]>> | undefined;
@@ -88,12 +194,13 @@ async function synthesizeEdge(
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const tts = new EdgeTTS();
-      result = await tts.generate(text, voice);
+      result = await tts.generate(text, voice, { rate });
       break;
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isRetryable = msg.includes("429") || msg.includes("HANDSHAKE") || msg.includes("ECONNRESET");
+      const isRetryable =
+        msg.includes("429") || msg.includes("HANDSHAKE") || msg.includes("ECONNRESET");
       if (!isRetryable || attempt === 3) {
         throw err;
       }
@@ -120,11 +227,9 @@ async function synthesizeEdge(
   const rawMax = Math.max(
     ...rawBounds.map((wb) => (Number(wb.offset) || 0) + (Number(wb.duration) || 0))
   );
-
-  // Edge TTS WebSocket reports 100ns ticks (10,000 ticks per ms); guard if already ms
   const divisor = rawMax > durationMs * 50 ? 10_000 : 1;
 
-  const words: WordToken[] = rawBounds
+  const rawWords: WordToken[] = rawBounds
     .map((wb) => {
       const startMs = Math.max(0, Math.round((Number(wb.offset) || 0) / divisor));
       const durMs = Math.max(40, Math.round((Number(wb.duration) || 0) / divisor));
@@ -136,12 +241,12 @@ async function synthesizeEdge(
     })
     .filter((w) => w.text.length > 0 && w.endMs > w.startMs);
 
-  const maxEnd = words.length > 0 ? Math.max(...words.map((w) => w.endMs)) : 0;
-  if (words.length === 0 || maxEnd < durationMs * 0.15 || maxEnd > durationMs * 1.3) {
+  const maxEnd = rawWords.length > 0 ? Math.max(...rawWords.map((w) => w.endMs)) : 0;
+  if (rawWords.length === 0 || maxEnd < durationMs * 0.15 || maxEnd > durationMs * 1.3) {
     return { durationMs, words: alignWordsProportionally(text, durationMs) };
   }
 
-  return { durationMs, words };
+  return { durationMs, words: restorePunctuation(rawWords, text) };
 }
 
 async function synthesizeElevenLabs(
@@ -217,7 +322,7 @@ async function synthesizeElevenLabs(
 
   return {
     durationMs,
-    words: words.length > 0 ? words : alignWordsProportionally(text, durationMs),
+    words: words.length > 0 ? restorePunctuation(words, text) : alignWordsProportionally(text, durationMs),
   };
 }
 
@@ -252,7 +357,6 @@ async function synthesizeOpenAI(
   fs.writeFileSync(outPath, Buffer.from(await resp.arrayBuffer()));
   const durationMs = probeDurationMs(outPath);
 
-  // Optional word-level timing via Whisper transcription
   try {
     const form = new FormData();
     form.append("file", new Blob([fs.readFileSync(outPath)], { type: "audio/mpeg" }), "scene.mp3");
@@ -271,18 +375,16 @@ async function synthesizeOpenAI(
         words?: Array<{ word: string; start: number; end: number }>;
       };
       if (Array.isArray(json.words) && json.words.length > 0) {
-        return {
-          durationMs,
-          words: json.words.map((w) => ({
-            text: w.word.trim(),
-            startMs: Math.round(w.start * 1000),
-            endMs: Math.max(Math.round(w.start * 1000) + 40, Math.round(w.end * 1000)),
-          })),
-        };
+        const rawWords = json.words.map((w) => ({
+          text: w.word.trim(),
+          startMs: Math.round(w.start * 1000),
+          endMs: Math.max(Math.round(w.start * 1000) + 40, Math.round(w.end * 1000)),
+        }));
+        return { durationMs, words: restorePunctuation(rawWords, text) };
       }
     }
   } catch {
-    // Fallback cleanly to proportional alignment
+    // Fallback cleanly
   }
 
   return { durationMs, words: alignWordsProportionally(text, durationMs) };
@@ -321,7 +423,7 @@ async function synthesizeGemini(
 
   const data = (await resp.json()) as {
     candidates?: Array<{
-      content?: { parts?: Array<{ inlineData?: { data: string; mimeType?: string } }> };
+      content?: { parts?: Array<{ inlineData?: { data: string } }> };
     }>;
   };
   const inline = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
@@ -400,6 +502,7 @@ function concatAndNormalizeScenes(
 }
 
 async function main() {
+  const tStart = Date.now();
   const { flags } = parseArgs(process.argv.slice(2));
   const projectDir = resolveProjectDir(flags);
   const scriptPath = path.join(projectDir, "script.json");
@@ -430,137 +533,162 @@ async function main() {
           : EDGE_VOICE_MAP[language] ?? EDGE_VOICE_MAP.en;
 
   const voice = getStringFlag(flags, "voice") || spec.voice || defaultVoice;
+  const rate = getStringFlag(flags, "rate") || "+4%";
 
-  console.log(`[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}`);
+  console.log(`[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}, Rate=${rate}`);
 
-  const tempDir = path.join(projectDir, ".tts-tmp");
-  fs.mkdirSync(tempDir, { recursive: true });
+  const cacheDir = path.join(projectDir, ".tts-cache");
+  fs.mkdirSync(cacheDir, { recursive: true });
 
   const sceneArtifacts: Array<{
     path: string;
     pauseAfterMs: number;
     durationMs: number;
     words: WordToken[];
-  }> = [];
+  }> = new Array(spec.scenes.length);
 
-  try {
-    for (let i = 0; i < spec.scenes.length; i++) {
-      const scene = spec.scenes[i];
-      const ext = provider === "edge" ? "audio" : "mp3";
-      const outPath = path.join(tempDir, `scene-${String(i).padStart(2, "0")}.${ext}`);
-      const pauseAfterMs =
-        typeof scene.pauseAfterMs === "number"
-          ? scene.pauseAfterMs
-          : i === spec.scenes.length - 1
-            ? 600
-            : 300;
+  // Synthesize in 2-wide batches with per-scene disk cache
+  for (let start = 0; start < spec.scenes.length; start += 2) {
+    const batch = spec.scenes.slice(start, start + 2);
+    if (start > 0) await sleep(350);
 
-      console.log(`[odin-vc:tts] Synthesizing scene ${i + 1}/${spec.scenes.length}: ${scene.id}`);
+    await Promise.all(
+      batch.map(async (scene, offset) => {
+        const idx = start + offset;
+        const pauseAfterMs =
+          typeof scene.pauseAfterMs === "number"
+            ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 520 : 260)
+            : idx === spec.scenes.length - 1
+              ? 520
+              : 240;
 
-      let synthesized: { durationMs: number; words: WordToken[] };
-      if (provider === "edge") {
-        if (i > 0) await sleep(500);
-        synthesized = await synthesizeEdge(scene.narration, voice, outPath);
-      } else if (provider === "elevenlabs") {
-        synthesized = await synthesizeElevenLabs(scene.narration, voice, outPath);
-      } else if (provider === "openai") {
-        synthesized = await synthesizeOpenAI(scene.narration, voice, outPath);
-      } else if (provider === "gemini") {
-        synthesized = await synthesizeGemini(scene.narration, voice, outPath);
-      } else {
-        throw new Error(`Unsupported TTS provider "${provider}". Use edge|elevenlabs|openai|gemini.`);
-      }
+        const cacheKey = crypto
+          .createHash("sha256")
+          .update(`${provider}|${voice}|${rate}|${scene.narration}`)
+          .digest("hex")
+          .slice(0, 16);
 
-      sceneArtifacts.push({
-        path: outPath,
-        pauseAfterMs,
-        durationMs: synthesized.durationMs,
-        words: synthesized.words,
-      });
-    }
+        const audioCachePath = path.join(cacheDir, `${cacheKey}.audio`);
+        const metaCachePath = path.join(cacheDir, `${cacheKey}.json`);
 
-    const narrationPath = path.join(projectDir, "narration.mp3");
-    concatAndNormalizeScenes(sceneArtifacts, narrationPath);
-    const finalDurationMs = probeDurationMs(narrationPath);
-    const totalFrames = Math.ceil((finalDurationMs / 1000) * FPS);
+        if (fs.existsSync(audioCachePath) && fs.existsSync(metaCachePath)) {
+          const cached = JSON.parse(fs.readFileSync(metaCachePath, "utf8")) as {
+            durationMs: number;
+            words: WordToken[];
+          };
+          console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
+          sceneArtifacts[idx] = {
+            path: audioCachePath,
+            pauseAfterMs,
+            durationMs: cached.durationMs,
+            words: restorePunctuation(cached.words, scene.narration),
+          };
+          return;
+        }
 
-    // Build contiguous frame-locked scene timings
-    const scenes: SceneTiming[] = [];
-    const allWords: WordToken[] = [];
-    let cursorMs = 0;
-    let cursorFrame = 0;
+        console.log(`[odin-vc:tts] Synthesizing scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
+        let synthesized: { durationMs: number; words: WordToken[] };
+        if (provider === "edge") {
+          synthesized = await synthesizeEdge(scene.narration, voice, rate, audioCachePath);
+        } else if (provider === "elevenlabs") {
+          synthesized = await synthesizeElevenLabs(scene.narration, voice, audioCachePath);
+        } else if (provider === "openai") {
+          synthesized = await synthesizeOpenAI(scene.narration, voice, audioCachePath);
+        } else if (provider === "gemini") {
+          synthesized = await synthesizeGemini(scene.narration, voice, audioCachePath);
+        } else {
+          throw new Error(`Unsupported TTS provider "${provider}".`);
+        }
 
-    for (let i = 0; i < spec.scenes.length; i++) {
-      const src = spec.scenes[i];
-      const art = sceneArtifacts[i];
-      const sceneStartMs = cursorMs;
-      const sceneSpanMs = art.durationMs + art.pauseAfterMs;
-      const sceneEndMs =
-        i === spec.scenes.length - 1
-          ? Math.max(sceneStartMs + art.durationMs, finalDurationMs)
-          : sceneStartMs + sceneSpanMs;
-
-      const startFrame = cursorFrame;
-      const durationInFrames =
-        i === spec.scenes.length - 1
-          ? Math.max(15, totalFrames - startFrame)
-          : Math.max(15, Math.round((sceneEndMs / 1000) * FPS) - startFrame);
-
-      const shiftedWords: WordToken[] = art.words.map((w) => ({
-        text: w.text,
-        startMs: sceneStartMs + w.startMs,
-        endMs: sceneStartMs + w.endMs,
-      }));
-
-      allWords.push(...shiftedWords);
-
-      scenes.push({
-        id: src.id,
-        index: i,
-        title: src.title,
-        eyebrow: src.eyebrow,
-        narration: src.narration,
-        startMs: sceneStartMs,
-        endMs: sceneEndMs,
-        startFrame,
-        durationInFrames,
-        pauseAfterMs: art.pauseAfterMs,
-        words: shiftedWords,
-      });
-
-      cursorMs = sceneEndMs;
-      cursorFrame = startFrame + durationInFrames;
-    }
-
-    const timing: TimingData = {
-      slug: spec.slug,
-      title: spec.title,
-      topicTag: spec.topicTag,
-      language,
-      voice,
-      provider,
-      palette: spec.palette ?? "paper",
-      accentColor: spec.accentColor,
-      fps: FPS,
-      width: WIDTH,
-      height: HEIGHT,
-      totalDurationMs: finalDurationMs,
-      totalFrames,
-      scenes,
-      words: allWords,
-    };
-
-    const timingPath = path.join(projectDir, "timing.json");
-    fs.writeFileSync(timingPath, JSON.stringify(timing, null, 2));
-
-    console.log(
-      `[odin-vc:tts] Done -> ${(finalDurationMs / 1000).toFixed(2)}s (${totalFrames} frames, ${allWords.length} words)`
+        fs.writeFileSync(metaCachePath, JSON.stringify(synthesized));
+        sceneArtifacts[idx] = {
+          path: audioCachePath,
+          pauseAfterMs,
+          durationMs: synthesized.durationMs,
+          words: synthesized.words,
+        };
+      })
     );
-    console.log(`[odin-vc:tts] Audio:  ${narrationPath}`);
-    console.log(`[odin-vc:tts] Timing: ${timingPath}`);
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
   }
+
+  const narrationPath = path.join(projectDir, "narration.mp3");
+  concatAndNormalizeScenes(sceneArtifacts, narrationPath);
+  const finalDurationMs = probeDurationMs(narrationPath);
+  const totalFrames = Math.ceil((finalDurationMs / 1000) * FPS);
+
+  const scenes: SceneTiming[] = [];
+  const allWords: WordToken[] = [];
+  let cursorMs = 0;
+  let cursorFrame = 0;
+
+  for (let i = 0; i < spec.scenes.length; i++) {
+    const src = spec.scenes[i];
+    const art = sceneArtifacts[i];
+    const sceneStartMs = cursorMs;
+    const sceneSpanMs = art.durationMs + art.pauseAfterMs;
+    const sceneEndMs =
+      i === spec.scenes.length - 1
+        ? Math.max(sceneStartMs + art.durationMs, finalDurationMs)
+        : sceneStartMs + sceneSpanMs;
+
+    const startFrame = cursorFrame;
+    const durationInFrames =
+      i === spec.scenes.length - 1
+        ? Math.max(15, totalFrames - startFrame)
+        : Math.max(15, Math.round((sceneEndMs / 1000) * FPS) - startFrame);
+
+    const shiftedWords: WordToken[] = art.words.map((w) => ({
+      text: w.text,
+      startMs: sceneStartMs + w.startMs,
+      endMs: sceneStartMs + w.endMs,
+    }));
+
+    allWords.push(...shiftedWords);
+
+    scenes.push({
+      id: src.id,
+      index: i,
+      title: src.title,
+      eyebrow: src.eyebrow,
+      narration: src.narration,
+      startMs: sceneStartMs,
+      endMs: sceneEndMs,
+      startFrame,
+      durationInFrames,
+      pauseAfterMs: art.pauseAfterMs,
+      words: shiftedWords,
+    });
+
+    cursorMs = sceneEndMs;
+    cursorFrame = startFrame + durationInFrames;
+  }
+
+  const timing: TimingData = {
+    slug: spec.slug,
+    title: spec.title,
+    topicTag: spec.topicTag,
+    language,
+    voice,
+    provider,
+    palette: spec.palette ?? "ink",
+    accentColor: spec.accentColor,
+    fps: FPS,
+    width: WIDTH,
+    height: HEIGHT,
+    totalDurationMs: finalDurationMs,
+    totalFrames,
+    scenes,
+    words: allWords,
+  };
+
+  const timingPath = path.join(projectDir, "timing.json");
+  fs.writeFileSync(timingPath, JSON.stringify(timing, null, 2));
+
+  console.log(
+    `[odin-vc:tts] Done in ${((Date.now() - tStart) / 1000).toFixed(2)}s -> ${(finalDurationMs / 1000).toFixed(2)}s (${totalFrames} frames, ${allWords.length} words)`
+  );
+  console.log(`[odin-vc:tts] Audio:  ${narrationPath}`);
+  console.log(`[odin-vc:tts] Timing: ${timingPath}`);
 }
 
 main().catch((err) => {

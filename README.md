@@ -1,56 +1,47 @@
 # OdinVC
 
-**Turn any topic, local file, or URL into a ~60-second Kurzgesagt-inspired animated explainer motion film—with continuous camera movement, parallax flat-vector storytelling, natural narration, word-synced captions, tactile SFX, and auto-ducked BGM.**
+**Turn any topic, local file, or URL into a ~60-second Kurzgesagt-inspired animated explainer motion film—with shared continuous worlds, SVG shape morphing, directional velocity blur, punctuated captions, DSP foley, and mood-synced music stems.**
 
-OdinVC is a portable, open-source AI agent skill (`skills/odin-vc/SKILL.md`) built on **100% TypeScript / Node.js 20+** and **Remotion**. It works out of the box with **zero paid API keys** (via `@andresaya/edge-tts` neural voices + word boundary timestamps) and supports optional upgrades to ElevenLabs, OpenAI TTS, or Gemini TTS.
+OdinVC is a portable, open-source AI agent skill (`skills/odin-vc/SKILL.md`) built on **100% TypeScript / Node.js 20+** and **Remotion**. Works out of the box with **zero paid API keys** (via `@andresaya/edge-tts`), with optional ElevenLabs, OpenAI TTS, and Gemini TTS upgrades.
 
-*(Note: The original v1 Editorial Swiss slide-style release is preserved in git at tag `v1`.)*
+*(Previous releases `v1` Editorial Swiss and `v2` Cinema Motion are preserved in git tags `v1` and `v2`.)*
 
 ---
 
-## Key Features
+## Key Features (v3)
 
-- **v2 Cinema Motion Engine (`@odin/core`)**: Full-bleed `1920×1080 @ 30fps` atmospheric worlds (`<CinemaCanvas>`) with smoothly morphing mood palettes, drifting ambient stars, `<CameraRig>` + `<ParallaxLayer>` continuous camera movement, `squashPop` physics, curved Bézier flight paths, and particle bursts.
-- **Audio-First Word-Synced Choreography**: Synthesizes per-scene narration first, extracts native word-level timestamps, normalizes audio (`-16 LUFS`), and triggers visual beats on the exact spoken word via `wordFrame()`—zero audio/visual drift.
-- **Seamless Visual Bridges**: Overlapping scene sequences bridge via whip-pans, rising shutters, vertical pans, zoom-through portals, and pull-back reveals—never PowerPoint slide cuts.
-- **Tactile Audio & Lower-Third Captions**: Bundled CC0 procedural SFX (`pop`, `impact`, `whoosh`, `click`, `tick`, `chime`), speech-ducked ambient BGM, and `@remotion/captions` glass lower-third subtitles with gold active-word highlights.
-- **Automated Motion & Bridge QA Gate**: Runs `tsc --noEmit`, verifies `ffprobe` audio duration against `timing.json`, and exports `early`, `late`, `bridge`, and `outro` keyframe PNGs via `@remotion/renderer` for multimodal inspection before final MP4 rendering.
-- **Cached Runtime**: Installs Remotion and headless Chromium once in `~/.cache/odin-vc/runtime` (override with `ODIN_VC_CACHE_DIR`).
+- **Shared-World Cinema Engine (`@odin/core`)**: Full-bleed `1920×1080` (16:9) or `1080×1920` (9:16) atmospheric worlds (`<CinemaCanvas>`) with morphing moods, `<SubtleGrain>`, `<CameraRig>` + `<ParallaxLayer>`, `morphPolygons()` SVG shape morphing, `<VelocityBlur>`, and `<DiegeticCallout>`.
+- **Punctuated Audio-First Sync**: Per-scene cached TTS (`+4%` brisk pacing, automatic punctuation restoration onto native word boundaries) -> `-16 LUFS` normalized `narration.mp3` + frame-locked `timing.json`.
+- **DSP Foley & Mood-Synced Music Stems**: 10 bundled procedural CC0 foley SFX (`lock-clunk`, `shatter`, `paper-snap`, `riser-whoosh`, `pop`, `impact`, `whoosh`, `click`, `tick`, `chime`) and 3 harmonically matched stems (*curiosity*, *alert*, *uplift*) that crossfade automatically with scene moods.
+- **Web Media Ingestion (`media`)**: Fetch real photos, video clips, and Wikipedia commentary (`odin-vc.mjs media` — zero API keys via Wikimedia Commons & Wikipedia, optional `PEXELS_API_KEY`) and weave them into cinema scenes with `<WebImage>`, `<WebClip>`, and `<CommentaryCard>`.
+- **Parallel-Safe Runtime Slots**: Per-project isolated slots (`src/slots/<slug>/`, `public/slots/<slug>/`, `.bundle-cache/<slug>/`) so multiple agents can run `media`, `tts`, `qa`, and `render` concurrently without collisions.
+- **Fast Parallel QA & Cached Rendering**: Reuses a single Chromium instance + parallel batched JPEGs + FFmpeg `2×2` transition filmstrips (`qa.ts`), caches the webpack bundle between `qa` and `render`, supports hardware-accelerated H.264 with automatic software fallback, plus `--draft`, `--fps 60`, and `--format 9:16`.
 
 ---
 
 ## Prerequisites
 
 - **Node.js 20+**
-- **FFmpeg & FFprobe** available on `PATH`
+- **FFmpeg & FFprobe** on `PATH`
 
 ---
 
-## Installation
-
-Install the skill into your AI coding agent (Claude Code, Codex, Cursor, Antigravity, etc.):
+## Quickstart
 
 ```bash
+# Install skill
 npx skills add <owner>/odin-vc
-```
 
-First-time runtime setup (installs Remotion + Chromium into `~/.cache/odin-vc/runtime`):
-
-```bash
+# First-time cached Remotion + Chromium setup
 node skills/odin-vc/scripts/odin-vc.mjs setup
 ```
 
----
-
-## Usage
-
-Ask your AI agent:
-
-- *"Use OdinVC to create a 60-second explainer video on how HTTPS works."*
-- *"Turn `docs/architecture.md` into an OdinVC explainer video in Indonesian."*
-- *"Make a 60-second OdinVC explainer from `https://example.com/post` (`--auto`)."*
-
-OdinVC drafts a ~150-word script + visual choreography beat sheet, pauses at a **single checkpoint** for approval (skip with `--auto`), and then autonomously runs TTS, authors full-bleed motion TSX, verifies `early`/`late`/`bridge` QA stills, and renders `./odin-vc-output/<slug>/output.mp4`.
+CLI commands:
+```bash
+node skills/odin-vc/scripts/odin-vc.mjs tts    --project "./odin-vc-output/<slug>"
+node skills/odin-vc/scripts/odin-vc.mjs qa     --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60]
+node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60] [--draft]
+```
 
 ---
 

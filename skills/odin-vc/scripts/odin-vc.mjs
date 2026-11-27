@@ -13,9 +13,10 @@ Usage:
 
 Commands:
   setup     Install/sync the cached Remotion runtime & Chromium
+  media     Fetch images, video clips, or commentary from the web
   tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
-  qa        Run tsc, audio sync checks, and export keyframe PNG stills
-  render    Render final 1920x1080 H.264/AAC MP4
+  qa        Run tsc, audio sync checks, and export keyframe JPEGs & 2x2 bridge filmstrips
+  render    Render final H.264/AAC MP4 (16:9 or 9:16, 30/60fps, --draft)
 `);
 }
 
@@ -44,7 +45,7 @@ if (command === "setup") {
   process.exit(0);
 }
 
-const allowed = new Set(["tts", "qa", "render"]);
+const allowed = new Set(["media", "tts", "qa", "render"]);
 if (!allowed.has(command)) {
   console.error(`[odin-vc] Unknown command: ${command}`);
   printUsage();
@@ -53,7 +54,7 @@ if (!allowed.has(command)) {
 
 const runtimeDir = ensureRuntime({
   cacheDir: parseFlagValue(rest, "--cache-dir"),
-  skipBrowser: command === "tts",
+  skipBrowser: command === "tts" || command === "media",
   quiet: true,
 });
 

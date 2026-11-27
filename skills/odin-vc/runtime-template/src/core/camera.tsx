@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type CSSProperties, type ReactNode } from "react";
-import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 
 export interface CameraKeyframe {
   frame: number;
@@ -86,18 +86,24 @@ export function evaluateCamera(
 export const CameraRig = ({
   keyframes,
   ambientDrift = true,
+  sourceFps = 30,
   children,
 }: {
   keyframes: CameraKeyframe[];
   ambientDrift?: boolean;
+  sourceFps?: number;
   children: ReactNode;
 }) => {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const frameRatio = sourceFps / Math.max(1, fps);
+  const evalFrame = frame * frameRatio;
+
   const sorted = useMemo(
     () => [...keyframes].sort((a, b) => a.frame - b.frame),
     [keyframes]
   );
-  const cam = evaluateCamera(frame, sorted, ambientDrift);
+  const cam = evaluateCamera(evalFrame, sorted, ambientDrift);
 
   return (
     <CameraContext.Provider value={cam}>
@@ -116,16 +122,23 @@ export const ParallaxLayer = ({
   children: ReactNode;
 }) => {
   const cam = useCamera();
+  const { width, height } = useVideoConfig();
+  const isPortrait = height > width;
+  const portraitBaseScale = isPortrait ? Math.max(0.56, width / 1280) : 1;
+
   const tx = -cam.x * depth;
   const ty = -cam.y * depth;
-  const scale = Math.max(0.1, 1 + (cam.zoom - 1) * depth);
+  const scale = Math.max(0.1, (1 + (cam.zoom - 1) * depth) * portraitBaseScale);
   const rot = cam.rotate * Math.min(1, Math.max(0, depth));
 
   return (
     <div
       style={{
         position: "absolute",
-        inset: 0,
+        left: isPortrait ? (width - 1920) / 2 : 0,
+        top: isPortrait ? (height - 1080) / 2 : 0,
+        width: 1920,
+        height: 1080,
         transformOrigin: "50% 50%",
         transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale}) rotate(${rot}deg)`,
         willChange: "transform",

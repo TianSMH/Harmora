@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { AudioMix } from "./AudioMix";
+import { SubtleGrain } from "./CinemaEffects";
 import { EditorialCaptions } from "./EditorialCaptions";
 import { getMoodAtFrame, type CinemaMood } from "./palettes";
 import type { TimingData } from "./types";
@@ -26,8 +27,8 @@ export interface CinemaCanvasProps {
 }
 
 interface AmbientStar {
-  x: number;
-  y: number;
+  nx: number;
+  ny: number;
   r: number;
   speedX: number;
   speedY: number;
@@ -46,13 +47,13 @@ function buildStars(count: number): AmbientStar[] {
     const f3 = s3 - Math.floor(s3);
 
     out.push({
-      x: f1 * 1920,
-      y: f2 * 1080,
+      nx: f1,
+      ny: f2,
       r: 1.2 + f3 * 2.4,
-      speedX: (f3 - 0.5) * 0.28,
-      speedY: -0.15 - f1 * 0.25,
+      speedX: (f3 - 0.5) * 0.24,
+      speedY: -0.14 - f1 * 0.22,
       phase: f2 * Math.PI * 2,
-      baseAlpha: 0.14 + f3 * 0.35,
+      baseAlpha: 0.14 + f3 * 0.34,
     });
   }
   return out;
@@ -65,7 +66,7 @@ export const CinemaCanvas = ({
   children,
 }: CinemaCanvasProps) => {
   const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
+  const { width, height, fps, durationInFrames } = useVideoConfig();
 
   const defaultMoods = useMemo<Array<{ startFrame: number; mood: CinemaMood }>>(() => {
     const order: CinemaMood[] = [
@@ -83,8 +84,8 @@ export const CinemaCanvas = ({
   }, [timing.scenes]);
 
   const activeMoods = moodSegments ?? defaultMoods;
-  const atm = getMoodAtFrame(frame, activeMoods, 24);
-  const stars = useMemo(() => buildStars(46), []);
+  const atm = getMoodAtFrame(frame, activeMoods, Math.round(fps * 0.8));
+  const stars = useMemo(() => buildStars(44), []);
 
   const stageChildren: ReactNode[] = [];
   const overlayChildren: ReactNode[] = [];
@@ -105,6 +106,7 @@ export const CinemaCanvas = ({
     Math.max(0, (frame / Math.max(1, durationInFrames - 1)) * 100)
   );
   const progressColor = accentColor ?? "#FFD166";
+  const tSec = frame / Math.max(1, fps);
 
   return (
     <CinemaModeContext.Provider value={true}>
@@ -124,9 +126,9 @@ export const CinemaCanvas = ({
 
         {/* Continuous drifting cosmic/ambient particles */}
         <svg
-          width="1920"
-          height="1080"
-          viewBox="0 0 1920 1080"
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
           style={{
             position: "absolute",
             inset: 0,
@@ -134,9 +136,9 @@ export const CinemaCanvas = ({
           }}
         >
           {stars.map((star, idx) => {
-            const x = (((star.x + frame * star.speedX) % 1920) + 1920) % 1920;
-            const y = (((star.y + frame * star.speedY) % 1080) + 1080) % 1080;
-            const twinkle = 0.55 + 0.45 * Math.sin(frame * 0.06 + star.phase);
+            const x = (((star.nx * width + tSec * 30 * star.speedX) % width) + width) % width;
+            const y = (((star.ny * height + tSec * 30 * star.speedY) % height) + height) % height;
+            const twinkle = 0.55 + 0.45 * Math.sin(tSec * 1.8 + star.phase);
             return (
               <circle
                 key={idx}
@@ -162,6 +164,9 @@ export const CinemaCanvas = ({
             zIndex: 12,
           }}
         />
+
+        {/* Tactile subtle grain (fast pattern, zero per-frame filter cost) */}
+        <SubtleGrain opacity={0.032} />
 
         {/* Whisper-thin 4px progress hairline at top edge */}
         <div

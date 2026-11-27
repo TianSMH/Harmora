@@ -1,66 +1,58 @@
-# OdinVC Cinema Motion Design Bible (v2)
+# OdinVC v3 Cinema Motion Design Bible
 
-OdinVC v2 creates **Kurzgesagt-inspired flat-vector cinema explainers**: rich layered worlds, continuous camera motion, parallax depth, tactile physics, and seamless visual bridges—**never PowerPoint slides**.
-
----
-
-## 1. The Zero PowerPoint Rule
-
-- **NO** running slide headers (`01 / 06` top bars) or visible column grid lines.
-- **NO** "left headline + right diagram box" layouts or bordered summary cards.
-- **NO** bullet points or paragraphs on screen. On-screen text is **0–5 punchy words** integrated naturally into the world (e.g., an object badge or kinetic hero emblem).
-- **Show, don't label**: Instead of a card saying *"Data gets intercepted"*, animate a glowing envelope ripping open on a wire while a crimson radar eye drone swoops down and pulls out keys and cookies.
+OdinVC v3 creates **Kurzgesagt-inspired flat-vector cinema explainers**: shared continuous worlds, SVG shape morphing, directional velocity blur, tactile printed-vector grain, micro-personality, diegetic typography, and mood-synced music—**never PowerPoint slides**.
 
 ---
 
-## 2. Atmosphere & Color (`CinemaCanvas` + `CINEMA_MOODS`)
+## 1. The Zero PowerPoint & Shared-World Rules
 
-`<CinemaCanvas>` renders a `1920x1080` deep atmospheric gradient (`bgTop -> bgBottom`), radial center glow, drifting subtle cosmic/ambient bokeh particles, soft edge vignette, and a whisper-thin `4px` top-edge progress line.
-
-Pass `moodSegments` so the world's sky/atmosphere **morphs smoothly** across scene boundaries:
-- `cosmos` — Deep twilight indigo `#0B1026 -> #171C42`, cyan/blue/gold accents (Hooks, synthesis, big-picture concepts)
-- `alert` — Deep crimson plum `#1E0B1A -> #381226`, coral/rose/gold accents (Dangers, bugs, attacks, failures)
-- `vault` — Deep oceanic teal `#071E26 -> #0E333E`, mint/cyan/gold accents (Security, locks, engineering)
-- `observatory` — Royal violet `#13112E -> #251E54`, sky/lavender/gold accents (Verification, science, trust)
-- `tunnel` — Abyssal cyan `#061529 -> #0A2847`, electric cyan/gold accents (High-speed flow, data pipelines)
-- `sunrise` — Warm twilight `#141432 -> #2D1E4F`, amber/sky/teal accents (Resolution, clarity, takeaway)
-
-### Multi-Tone Flat-Vector Shading
-Never use flat 1-color circles or rectangles for hero objects. Give every hero illustration:
-- Base silhouette fill + **darker shadow band** (right/bottom edge) + **crisp lighter highlight rim** (top/left edge)
-- Soft radial SVG glow (`<radialGradient>`) behind active energy sources (keys, packets, shields, cores)
-- Clean `2px–3px` inner detail lines so shapes read instantly at 1080p.
+- **NO** running slide headers, column grids, static boxed cards, or bullet lists.
+- **Shared Panoramic Worlds**: Adjacent panning scenes must share **one unbroken terrain** and **one single traveling actor** across the transition seam (zero cut-off hills, zero duplicate handoff objects).
+- **Dynamic Staging**: Start a solo hero object dead-center (`x = 960`), then glide it smoothly aside when its counterpart arrives—never leave half the screen sitting empty waiting.
+- **Keep Center-Safe Framing**: Keep primary focal action inside `x = 420..1500` so `--format 9:16` portrait reframes look intentional out of the box.
 
 ---
 
-## 3. Continuous Camera & Parallax (`CameraRig` + `ParallaxLayer`)
+## 2. Core v3 Visual Primitives (`@odin/core`)
 
-The camera must **never sit static for an entire scene**. Author a global `CameraKeyframe[]` array spanning `0` to `totalFrames`:
-- `ambientDrift={true}` adds organic subtle floating breath (`±5px`, `±0.006` zoom) automatically.
-- Layer scenes with `<ParallaxLayer depth={...}>`:
-  - `depth={0.25}` — Distant skyline silhouettes, nebulae, faint grid rings
-  - `depth={0.55}` — Midground hills, towers, secondary props
-  - `depth={1.0}` — Hero actors, diagrams, flying objects
-  - `depth={1.3}` — Foreground dust motes, speed streaks, floating shards
-
----
-
-## 4. Five Signature Scene-to-Scene Bridges
-
-Overlap `<Sequence>` ranges by ~16–20 frames (`from={Math.max(0, s.startFrame - 16)}`, `durationInFrames={s.durationInFrames + 32}`) and bridge scenes visually:
-1. **Whip-Pan Track**: Follow a moving object rightward (`cam.x: 0 -> +1600` or slide outgoing layer left while incoming layer sweeps in from right with `whipProgress`).
-2. **Rising Shutter / Vault Morph**: A massive geometric structure (padlock, curtain, terrain) rises from below to cover the outgoing scene.
-3. **Vertical Pan Reveal**: Camera pans smoothly upward (`cam.y` shift) from ground-level mechanism to an overarching tower/system.
-4. **Zoom-Through Portal**: Camera dives straight into a glowing center element (`zoom: 1.0 -> 4.5`) until it fills the frame, emerging inside the next world.
-5. **Pull-Back Synthesis**: Camera pulls back (`zoom: 1.8 -> 1.0`) to reveal how all earlier pieces fit together as one unified orbital machine.
+1. **`CinemaCanvas` + `CINEMA_MOODS`**:
+   - Smoothly morphs sky & radial glow between `cosmos`, `alert`, `vault`, `observatory`, `tunnel`, and `sunrise`.
+   - Includes drifting ambient stars, soft edge vignette, `<SubtleGrain />` printed-vector texture, and a 4px top progress rule.
+2. **`CameraRig` + `ParallaxLayer`**:
+   - Continuous `CameraKeyframe[]` (`smooth`, `whip`, `linear`) + automatic organic breathing drift.
+   - `depth={0.25}` far terrain/stars, `0.6` midground props, `1.0` hero actors, `1.3` foreground particles.
+   - Pass `sourceFps={30}` to `CameraRig` so `--fps 60` automatically scales camera timing cleanly!
+3. **`morphPolygons(fromPts, toPts, t, count)` (`morph.ts`)**:
+   - Uniformly resamples closed polygons and smoothly morphs silhouettes (e.g., `SHAPE_ENVELOPE -> SHAPE_PADLOCK -> SHAPE_SHIELD -> SHAPE_CUBE`).
+4. **`<VelocityBlur>` & `<DiegeticCallout>` (`CinemaEffects.tsx`)**:
+   - `<VelocityBlur active={isWhipping} intensity={...} direction="x"|"y"|"zoom">` adds fast directional motion blur strictly on whip/portal frames (~12–16 frames) with zero global slowdown.
+   - `<DiegeticCallout text="FAKE!" frame={f} triggerFrame={...} />` pops bold 1–2 word kinetic emphasis behind hero art on vocal stress.
 
 ---
 
-## 5. Word-Synced Micro-Beats & Tactile SFX
+## 3. Multi-Tone Craft & Micro-Personality
 
-Use `wordFrame(timing, sceneIndex, /keyword/i)` so major visual actions snap to the **exact syllable** the narrator speaks the keyword:
-- `squashPop(frame, fps, triggerFrame)` — bouncy object spawn
-- `burstParticles(frame, triggerFrame, count, maxRadius, seed)` — geometric spark/shard bursts on locks, impacts, and shatters
-- `cubicBezierPoint(t, p0, p1, p2, p3)` — smooth curved flight paths for packets/envelopes/ships
-- `idleFloat` / `idlePulse` — keeps settled hero objects breathing continuously
-- Match SFX cues to actions: `pop` (appearances), `click`/`tick` (steps/latches), `impact` (locks/seals), `whoosh` (camera whips/zooms), `chime` (big synthesis).
+Give hero illustrations **5-layer depth**:
+1. Ground/contact drop shadow (`opacity: 0.25–0.35`)
+2. Multi-tone shaded base + darker right/bottom bevel band
+3. Crisp `2px–3px` rim highlight on top/left edge
+4. Radial energy glow behind active cores/keys/shields
+5. **Micro-personality**: blinking/darting eyes on impostors, dilating iris on radar drones, trailing spark particles behind flying packets, trembling/anticipation frames before impacts.
+
+---
+
+## 4. Mood-Synced Audio & Foley (`AudioMix`)
+
+Pass `moodSegments` into `<AudioMix>` so BGM crossfades seamlessly between:
+- `stem-curiosity.wav` (`cosmos`, `vault`, `observatory`)
+- `stem-alert.wav` (`alert`)
+- `stem-uplift.wav` (`tunnel`, `sunrise`)
+
+Pair actions with the bundled DSP foley library (`SfxCue[]`):
+- `pop` (appearances), `click`/`tick` (steps), `impact` (slams), `lock-clunk` (padlocks), `shatter` (explosions/destructions), `paper-snap` (certificates/scrolls), `riser-whoosh` (leading into zoom portals), `whoosh` (whip-pans), `chime` (big synthesis).
+
+---
+
+## 5. Speed Discipline (Do Not Break)
+- Never use CSS `backdropFilter` or heavy `<feGaussianBlur>` filters on per-frame animated elements.
+- Prefer solid semi-opaque colors (`rgba(8, 12, 28, 0.90)`) and radial SVG `<radialGradient>` glows for instant headless Chrome rendering.

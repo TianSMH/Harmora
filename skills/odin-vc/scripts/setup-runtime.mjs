@@ -23,6 +23,34 @@ function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
+function collectFilesSorted(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectFilesSorted(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+function computeTemplateHash(templateDir, scriptsDir, assetsDir) {
+  const hash = crypto.createHash("sha256");
+  const files = [
+    ...collectFilesSorted(templateDir),
+    ...collectFilesSorted(scriptsDir).filter((f) => f.endsWith(".ts")),
+    ...collectFilesSorted(assetsDir),
+  ];
+  for (const f of files) {
+    hash.update(path.relative(SKILL_DIR, f));
+    hash.update(fs.readFileSync(f));
+  }
+  return hash.digest("hex");
+}
+
 function copyDirRecursive(src, dest, options = {}) {
   const { preserveExistingFiles = false } = options;
   fs.mkdirSync(dest, { recursive: true });
@@ -100,6 +128,7 @@ export function ensureRuntime(options = {}) {
 
   const templatePkgPath = path.join(templateDir, "package.json");
   const packageHash = sha256File(templatePkgPath);
+  const templateHash = computeTemplateHash(templateDir, scriptsDir, assetsDir);
   const manifestPath = path.join(runtimeDir, ".odin-vc-manifest.json");
 
   let manifest = {};
@@ -111,51 +140,57 @@ export function ensureRuntime(options = {}) {
     }
   }
 
-  fs.mkdirSync(runtimeDir, { recursive: true });
-
-  // Sync template files (preserving node_modules and existing active composition files)
-  for (const fileName of ["package.json", "tsconfig.json", "remotion.config.ts"]) {
-    fs.copyFileSync(path.join(templateDir, fileName), path.join(runtimeDir, fileName));
-  }
-  fs.mkdirSync(path.join(runtimeDir, "src"), { recursive: true });
-  for (const fileName of ["index.ts", "Root.tsx"]) {
-    fs.copyFileSync(
-      path.join(templateDir, "src", fileName),
-      path.join(runtimeDir, "src", fileName)
-    );
-  }
-  copyDirRecursive(
-    path.join(templateDir, "src", "core"),
-    path.join(runtimeDir, "src", "core")
-  );
-  copyDirRecursive(
-    path.join(templateDir, "src", "active"),
-    path.join(runtimeDir, "src", "active"),
-    { preserveExistingFiles: true }
-  );
-
-  // Sync TypeScript runtime scripts
-  const runtimeScriptsDir = path.join(runtimeDir, "scripts");
-  fs.mkdirSync(runtimeScriptsDir, { recursive: true });
-  for (const entry of fs.readdirSync(scriptsDir, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".ts")) {
-      fs.copyFileSync(
-        path.join(scriptsDir, entry.name),
-        path.join(runtimeScriptsDir, entry.name)
-      );
-    }
-  }
-
-  // Sync bundled CC0 SFX & BGM assets into Remotion public/assets
-  if (fs.existsSync(assetsDir)) {
-    copyDirRecursive(assetsDir, path.join(runtimeDir, "public", "assets"));
-  }
-
   const hasNodeModules =
     fs.existsSync(path.join(runtimeDir, "node_modules", "remotion")) &&
     fs.existsSync(path.join(runtimeDir, "node_modules", "tsx", "dist", "cli.mjs"));
 
   const needsInstall = forceInstall || !hasNodeModules || manifest.packageHash !== packageHash;
+  const needsBrowser = !skipBrowser && (needsInstall || !manifest.browserEnsured);
+  const needsSync = forceInstall || needsInstall || manifest.templateHash !== templateHash;
+
+  if (!needsSync && !needsBrowser) {
+    return runtimeDir;
+  }
+
+  fs.mkdirSync(runtimeDir, { recursive: true });
+
+  if (needsSync) {
+    for (const fileName of ["package.json", "tsconfig.json", "remotion.config.ts"]) {
+      fs.copyFileSync(path.join(templateDir, fileName), path.join(runtimeDir, fileName));
+    }
+    fs.mkdirSync(path.join(runtimeDir, "src"), { recursive: true });
+    for (const fileName of ["index.ts", "Root.tsx"]) {
+      fs.copyFileSync(
+        path.join(templateDir, "src", fileName),
+        path.join(runtimeDir, "src", fileName)
+      );
+    }
+    copyDirRecursive(
+      path.join(templateDir, "src", "core"),
+      path.join(runtimeDir, "src", "core")
+    );
+    copyDirRecursive(
+      path.join(templateDir, "src", "active"),
+      path.join(runtimeDir, "src", "active"),
+      { preserveExistingFiles: true }
+    );
+
+    const runtimeScriptsDir = path.join(runtimeDir, "scripts");
+    fs.mkdirSync(runtimeScriptsDir, { recursive: true });
+    for (const entry of fs.readdirSync(scriptsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".ts")) {
+        fs.copyFileSync(
+          path.join(scriptsDir, entry.name),
+          path.join(runtimeScriptsDir, entry.name)
+        );
+      }
+    }
+
+    if (fs.existsSync(assetsDir)) {
+      copyDirRecursive(assetsDir, path.join(runtimeDir, "public", "assets"));
+    }
+  }
+
   if (needsInstall) {
     if (!quiet) {
       console.log(`[odin-vc] Installing cached Remotion runtime at ${runtimeDir}...`);
@@ -163,13 +198,14 @@ export function ensureRuntime(options = {}) {
     runNpmInstall(runtimeDir);
   }
 
-  const needsBrowser = !skipBrowser && (needsInstall || !manifest.browserEnsured);
   if (needsBrowser) {
+    const runtimeScriptsDir = path.join(runtimeDir, "scripts");
     runTsxScript(runtimeDir, path.join(runtimeScriptsDir, "ensure-browser.ts"));
   }
 
   const nextManifest = {
     packageHash,
+    templateHash,
     browserEnsured: manifest.browserEnsured || !skipBrowser,
     syncedAt: new Date().toISOString(),
   };

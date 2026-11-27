@@ -30,9 +30,10 @@ export const EditorialCaptions = ({
   cinema,
 }: EditorialCaptionsProps) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
   const inCinemaContext = useCinemaMode();
   const isCinema = cinema ?? inCinemaContext;
+  const isPortrait = height > width;
   const palette = getPalette(timing.palette, timing.accentColor);
 
   const activeWordColor = isCinema
@@ -79,10 +80,10 @@ export const EditorialCaptions = ({
     <div
       style={{
         position: "absolute",
-        left: SWISS_GRID.marginX + 80,
-        right: SWISS_GRID.marginX + 80,
-        top: isCinema ? 936 : SWISS_GRID.captionTop,
-        height: isCinema ? 108 : SWISS_GRID.captionHeight,
+        left: isPortrait ? 64 : SWISS_GRID.marginX + 80,
+        right: isPortrait ? 64 : SWISS_GRID.marginX + 80,
+        top: isPortrait ? height - 300 : isCinema ? 936 : SWISS_GRID.captionTop,
+        height: isPortrait ? 160 : isCinema ? 108 : SWISS_GRID.captionHeight,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -92,18 +93,17 @@ export const EditorialCaptions = ({
     >
       <div
         style={{
-          backgroundColor: isCinema ? "rgba(8, 12, 28, 0.84)" : palette.captionBg,
+          backgroundColor: isCinema ? "rgba(8, 12, 28, 0.90)" : palette.captionBg,
           border: isCinema
-            ? "1px solid rgba(255, 255, 255, 0.16)"
+            ? "1px solid rgba(255, 255, 255, 0.18)"
             : `1px solid ${palette.captionBorder}`,
           borderRadius: isCinema ? 12 : 8,
-          padding: isCinema ? "14px 30px" : "16px 32px",
-          maxWidth: 1440,
+          padding: isPortrait ? "16px 26px" : isCinema ? "14px 30px" : "16px 32px",
+          maxWidth: isPortrait ? 940 : 1440,
           textAlign: "center",
           boxShadow: isCinema
-            ? "0 14px 36px rgba(0, 0, 0, 0.42)"
+            ? "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 34px rgba(0, 0, 0, 0.44)"
             : "0 12px 32px rgba(0, 0, 0, 0.14)",
-          backdropFilter: isCinema ? "blur(10px)" : undefined,
           whiteSpace: "pre-wrap",
         }}
       >
@@ -123,7 +123,14 @@ export const EditorialCaptions = ({
                 : "rgba(20, 20, 19, 0.68)";
 
           return (
-            <span key={`${token.fromMs}-${idx}`} style={{ ...SWISS_TYPE.caption, color: baseColor }}>
+            <span
+              key={`${token.fromMs}-${idx}`}
+              style={{
+                ...SWISS_TYPE.caption,
+                fontSize: isPortrait ? 34 : SWISS_TYPE.caption.fontSize,
+                color: baseColor,
+              }}
+            >
               {hasLeadingSpace ? " " : ""}
               <span
                 style={{
