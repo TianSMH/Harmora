@@ -1,18 +1,21 @@
 # OdinVC
 
-**Turn any topic, local file, or URL into a ~60-second Editorial Swiss / Kinetic explainer video—with natural narration, word-synced captions, subtle SFX, and auto-ducked BGM.**
+**Turn any topic, local file, or URL into a ~60-second Kurzgesagt-inspired animated explainer motion film—with continuous camera movement, parallax flat-vector storytelling, natural narration, word-synced captions, tactile SFX, and auto-ducked BGM.**
 
 OdinVC is a portable, open-source AI agent skill (`skills/odin-vc/SKILL.md`) built on **100% TypeScript / Node.js 20+** and **Remotion**. It works out of the box with **zero paid API keys** (via `@andresaya/edge-tts` neural voices + word boundary timestamps) and supports optional upgrades to ElevenLabs, OpenAI TTS, or Gemini TTS.
+
+*(Note: The original v1 Editorial Swiss slide-style release is preserved in git at tag `v1`.)*
 
 ---
 
 ## Key Features
 
-- **Editorial Swiss / Kinetic Craft**: 1920×1080 @ 30fps widescreen compositions with `paper` (`#F7F5F0`) and `ink` (`#111113`) palettes, 12-column Swiss grid, `Plus Jakarta Sans` + `Inter` + `JetBrains Mono` typography, and bespoke animated SVG diagrams.
-- **Audio-First Deterministic Sync**: Generates per-scene narration first, extracts word-level timestamps, normalizes audio loudness (`-16 LUFS`), and locks every Remotion `<Sequence>` to real audio frame boundaries—zero audio/visual drift.
-- **Editorial Lower-Third Captions**: Uses `@remotion/captions` with active-word accent highlighting in a dedicated bottom safe zone.
-- **Automated Visual & Sync QA Gate**: Runs `tsc --noEmit`, verifies `ffprobe` audio duration against `timing.json`, and exports keyframe PNG stills via `@remotion/renderer` for multimodal visual inspection before rendering the final MP4.
-- **Cached Runtime**: Installs Remotion and headless Chromium once in `~/.cache/odin-vc/runtime` (override with `ODIN_VC_CACHE_DIR`), keeping your workspace clean (`./odin-vc-output/<slug>/`).
+- **v2 Cinema Motion Engine (`@odin/core`)**: Full-bleed `1920×1080 @ 30fps` atmospheric worlds (`<CinemaCanvas>`) with smoothly morphing mood palettes, drifting ambient stars, `<CameraRig>` + `<ParallaxLayer>` continuous camera movement, `squashPop` physics, curved Bézier flight paths, and particle bursts.
+- **Audio-First Word-Synced Choreography**: Synthesizes per-scene narration first, extracts native word-level timestamps, normalizes audio (`-16 LUFS`), and triggers visual beats on the exact spoken word via `wordFrame()`—zero audio/visual drift.
+- **Seamless Visual Bridges**: Overlapping scene sequences bridge via whip-pans, rising shutters, vertical pans, zoom-through portals, and pull-back reveals—never PowerPoint slide cuts.
+- **Tactile Audio & Lower-Third Captions**: Bundled CC0 procedural SFX (`pop`, `impact`, `whoosh`, `click`, `tick`, `chime`), speech-ducked ambient BGM, and `@remotion/captions` glass lower-third subtitles with gold active-word highlights.
+- **Automated Motion & Bridge QA Gate**: Runs `tsc --noEmit`, verifies `ffprobe` audio duration against `timing.json`, and exports `early`, `late`, `bridge`, and `outro` keyframe PNGs via `@remotion/renderer` for multimodal inspection before final MP4 rendering.
+- **Cached Runtime**: Installs Remotion and headless Chromium once in `~/.cache/odin-vc/runtime` (override with `ODIN_VC_CACHE_DIR`).
 
 ---
 
@@ -31,8 +34,6 @@ Install the skill into your AI coding agent (Claude Code, Codex, Cursor, Antigra
 npx skills add <owner>/odin-vc
 ```
 
-Or clone the repository and reference `skills/odin-vc/SKILL.md`.
-
 First-time runtime setup (installs Remotion + Chromium into `~/.cache/odin-vc/runtime`):
 
 ```bash
@@ -49,7 +50,7 @@ Ask your AI agent:
 - *"Turn `docs/architecture.md` into an OdinVC explainer video in Indonesian."*
 - *"Make a 60-second OdinVC explainer from `https://example.com/post` (`--auto`)."*
 
-By default, OdinVC drafts a ~150-word script and 5–6 scene visual beat sheet, pauses at a **single checkpoint** for your approval (skip with `--auto`), and then autonomously runs TTS, writes freeform TSX, passes the visual QA gate, and renders `./odin-vc-output/<slug>/output.mp4`.
+OdinVC drafts a ~150-word script + visual choreography beat sheet, pauses at a **single checkpoint** for approval (skip with `--auto`), and then autonomously runs TTS, authors full-bleed motion TSX, verifies `early`/`late`/`bridge` QA stills, and renders `./odin-vc-output/<slug>/output.mp4`.
 
 ---
 
@@ -60,28 +61,8 @@ By default, OdinVC drafts a ~150-word script and 5–6 scene visual beat sheet, 
 | `ODIN_VC_TTS_PROVIDER` | `edge` | `edge`, `elevenlabs`, `openai`, or `gemini` |
 | `ODIN_VC_CACHE_DIR` | `~/.cache/odin-vc/runtime` | Override cached Remotion runtime location |
 | `ELEVENLABS_API_KEY` | — | Enables ElevenLabs TTS with character-to-word timestamps |
-| `OPENAI_API_KEY` | — | Enables OpenAI TTS (`gpt-4o-mini-tts` / `tts-1-hd`) + Whisper alignment |
+| `OPENAI_API_KEY` | — | Enables OpenAI TTS (`gpt-4o-mini-tts`) + Whisper alignment |
 | `GEMINI_API_KEY` | — | Enables Gemini TTS (`gemini-2.5-flash-preview-tts`) |
-
----
-
-## Repository Structure
-
-```text
-odin-vc/
-├── LICENSE
-├── PLAN.md
-├── README.md
-├── examples/
-│   └── how-https-works/             # Reference script.json + bespoke Video.tsx
-└── skills/
-    └── odin-vc/
-        ├── SKILL.md                 # Agent workflow & rules
-        ├── assets/                  # Bundled procedural CC0 SFX & ambient BGM
-        ├── references/              # Motion system, script formulas, voices, QA rubric
-        ├── runtime-template/        # Remotion template + @odin/core Swiss library
-        └── scripts/                 # CLI dispatcher, setup, tts, qa, render
-```
 
 ---
 

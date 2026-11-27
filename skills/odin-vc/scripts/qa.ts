@@ -142,28 +142,36 @@ async function main() {
     });
 
     const targets: Array<{ label: string; sceneId: string; frame: number }> = [];
-    if (timing.scenes.length > 0) {
-      const s0 = timing.scenes[0];
-      targets.push({
-        label: "00-intro-settled",
-        sceneId: s0.id,
-        frame: Math.min(
-          timing.totalFrames - 1,
-          s0.startFrame + Math.min(28, Math.floor(s0.durationInFrames * 0.3))
-        ),
-      });
-    }
 
     for (let i = 0; i < timing.scenes.length; i++) {
       const s = timing.scenes[i];
-      const midFrame = Math.min(
+
+      if (i > 0) {
+        targets.push({
+          label: `${String(i).padStart(2, "0")}-bridge-${timing.scenes[i - 1].id}-to-${s.id}`,
+          sceneId: s.id,
+          frame: Math.min(timing.totalFrames - 1, s.startFrame + 3),
+        });
+      }
+
+      const earlyFrame = Math.min(
         timing.totalFrames - 1,
-        s.startFrame + Math.floor(s.durationInFrames * 0.55)
+        s.startFrame + Math.round(s.durationInFrames * 0.25)
       );
+      const lateFrame = Math.min(
+        timing.totalFrames - 1,
+        s.startFrame + Math.round(s.durationInFrames * 0.72)
+      );
+
       targets.push({
-        label: `${String(i + 1).padStart(2, "0")}-${s.id}-mid`,
+        label: `${String(i + 1).padStart(2, "0")}a-${s.id}-early`,
         sceneId: s.id,
-        frame: midFrame,
+        frame: earlyFrame,
+      });
+      targets.push({
+        label: `${String(i + 1).padStart(2, "0")}b-${s.id}-late`,
+        sceneId: s.id,
+        frame: lateFrame,
       });
     }
 

@@ -1,12 +1,14 @@
 import { useMemo } from "react";
 import { createTikTokStyleCaptions, type Caption } from "@remotion/captions";
 import { useCurrentFrame, useVideoConfig } from "remotion";
+import { useCinemaMode } from "./CinemaCanvas";
 import { SWISS_GRID, SWISS_TYPE, getPalette } from "./tokens";
 import type { TimingData } from "./types";
 
 export interface EditorialCaptionsProps {
   timing: TimingData;
   combineMs?: number;
+  cinema?: boolean;
 }
 
 function liftHexForDarkBg(hex: string, mixWhite = 0.44): string {
@@ -25,12 +27,17 @@ function liftHexForDarkBg(hex: string, mixWhite = 0.44): string {
 export const EditorialCaptions = ({
   timing,
   combineMs = 2000,
+  cinema,
 }: EditorialCaptionsProps) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const inCinemaContext = useCinemaMode();
+  const isCinema = cinema ?? inCinemaContext;
   const palette = getPalette(timing.palette, timing.accentColor);
-  const activeWordColor =
-    palette.mode === "paper"
+
+  const activeWordColor = isCinema
+    ? "#FFD166"
+    : palette.mode === "paper"
       ? liftHexForDarkBg(palette.accent, 0.46)
       : palette.accent;
 
@@ -74,8 +81,8 @@ export const EditorialCaptions = ({
         position: "absolute",
         left: SWISS_GRID.marginX + 80,
         right: SWISS_GRID.marginX + 80,
-        top: SWISS_GRID.captionTop,
-        height: SWISS_GRID.captionHeight,
+        top: isCinema ? 936 : SWISS_GRID.captionTop,
+        height: isCinema ? 108 : SWISS_GRID.captionHeight,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -85,13 +92,18 @@ export const EditorialCaptions = ({
     >
       <div
         style={{
-          backgroundColor: palette.captionBg,
-          border: `1px solid ${palette.captionBorder}`,
-          borderRadius: 8,
-          padding: "16px 32px",
+          backgroundColor: isCinema ? "rgba(8, 12, 28, 0.84)" : palette.captionBg,
+          border: isCinema
+            ? "1px solid rgba(255, 255, 255, 0.16)"
+            : `1px solid ${palette.captionBorder}`,
+          borderRadius: isCinema ? 12 : 8,
+          padding: isCinema ? "14px 30px" : "16px 32px",
           maxWidth: 1440,
           textAlign: "center",
-          boxShadow: "0 12px 32px rgba(0, 0, 0, 0.14)",
+          boxShadow: isCinema
+            ? "0 14px 36px rgba(0, 0, 0, 0.42)"
+            : "0 12px 32px rgba(0, 0, 0, 0.14)",
+          backdropFilter: isCinema ? "blur(10px)" : undefined,
           whiteSpace: "pre-wrap",
         }}
       >
@@ -100,11 +112,15 @@ export const EditorialCaptions = ({
           const isSpoken = timeMs > token.toMs;
           const hasLeadingSpace = token.text.startsWith(" ");
           const wordText = hasLeadingSpace ? token.text.slice(1) : token.text;
-          const baseColor = isSpoken
-            ? palette.captionText
-            : palette.mode === "paper"
-              ? "rgba(247, 245, 240, 0.72)"
-              : "rgba(20, 20, 19, 0.68)";
+          const baseColor = isCinema
+            ? isSpoken
+              ? "#F8FAFC"
+              : "rgba(248, 250, 252, 0.72)"
+            : isSpoken
+              ? palette.captionText
+              : palette.mode === "paper"
+                ? "rgba(247, 245, 240, 0.72)"
+                : "rgba(20, 20, 19, 0.68)";
 
           return (
             <span key={`${token.fromMs}-${idx}`} style={{ ...SWISS_TYPE.caption, color: baseColor }}>
@@ -112,6 +128,7 @@ export const EditorialCaptions = ({
               <span
                 style={{
                   color: isActive ? activeWordColor : baseColor,
+                  fontWeight: isActive ? 700 : 600,
                   textDecoration: isActive ? "underline" : "none",
                   textDecorationThickness: isActive ? "2px" : undefined,
                   textUnderlineOffset: isActive ? "6px" : undefined,

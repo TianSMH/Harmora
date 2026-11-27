@@ -1,12 +1,12 @@
-# OdinVC Visual QA Checklist
+# OdinVC v2 Cinema Visual & Motion QA Checklist
 
-Inspect **every PNG** in `./odin-vc-output/<slug>/qa-frames/` against all 8 criteria before running `render`. If any criterion fails, fix `Video.tsx` and re-run `qa`.
+Inspect **every PNG** in `./odin-vc-output/<slug>/qa-frames/` (`early`, `late`, `bridge`, and `outro`) against all 8 criteria before rendering the final MP4.
 
-1. **Zero Element Overlap**: No headline, body label, badge, or SVG path collides with another element.
-2. **Caption Zone Separation**: All scene content stays cleanly above the bottom editorial caption bar (`y < 868` on the 1080p canvas). Nothing peeks behind or collides with captions.
-3. **Header Clearance**: Nothing overlaps the running top header or accent progress bar (`y < 112`).
-4. **No Text Clipping or Truncation**: Every word, mono label, number, and caption line fits comfortably inside its container without awkward wrapping or cutoffs.
-5. **High Contrast & Legibility**: Text against `paper` (`#F7F5F0`) or `ink` (`#111113`) backgrounds and inside surface cards is razor-sharp and effortlessly readable at a glance.
-6. **Loaded Typography**: Verify `Plus Jakarta Sans`, `Inter`, and `JetBrains Mono` actually rendered (not fallback Times New Roman / Courier).
-7. **Editorial Swiss Craft**: Clean 12-column grid alignment, generous negative space (25–40% breathing room), restrained single accent color, and crisp geometric SVG visuals—not bare bullet lists.
-8. **No Blank or Broken States**: Intro settled frame (`00-intro-settled.png`) already shows clear visual structure, midpoints show rich active diagrams + synced captions, and outro frame (`99-outro-end.png`) shows the complete closing state (not faded to blank).
+1. **Zero PowerPoint Look**: No slide headers (`01 / 06`), no static boxed cards, no bullet lists, and no "left text / right diagram" slide split. Every frame must read as an illustrated, full-bleed motion picture.
+2. **Real Motion Progression (`early` vs `late`)**: Comparing each scene's `early` (`25%`) and `late` (`72%`) PNGs MUST show clear visual storytelling progression (new objects arrived, locks closed, beams fired, structures transformed, camera shifted)—never a frozen frame.
+3. **Seamless Active Bridges (`bridge` frames)**: Every `bridge` PNG (`scene.startFrame + 3`) must show an active transition (moving camera, flying object handoff, rising shutter, or zoom-through)—**never** a blank black/empty frame between scenes.
+4. **Visual Craft & Depth**: Layered flat-vector illustrations show multi-tone shading/highlights, atmospheric gradient + glow contrast, and clear focal hierarchy.
+5. **Caption Zone Separation**: All hero illustrations stay cleanly clear of the lower-third caption pill (`y = 936..1044`) or sit harmoniously behind/above it without text colliding with captions.
+6. **Minimal Crisp On-Screen Text**: Any integrated on-screen emblem or badge is `<= 5` words, high-contrast, properly font-loaded (`Plus Jakarta Sans` / `JetBrains Mono`), and never clipped or overlapping.
+7. **Legible Captions**: Lower-third captions have crisp white text on dark translucent glass with high-contrast gold active-word highlight and no awkward orphan wraps.
+8. **Alive Ending (`outro` frame)**: The final frame (`99-outro-end.png`) shows the complete, illuminated synthesis state—never faded out to blank.

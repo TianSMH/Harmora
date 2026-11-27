@@ -38,7 +38,7 @@ export interface TimingData {
   words: WordToken[];
 }
 
-export type SfxName = "tick" | "whoosh" | "chime" | "click";
+export type SfxName = "tick" | "whoosh" | "chime" | "click" | "pop" | "impact";
 
 export interface SfxCue {
   frame: number;

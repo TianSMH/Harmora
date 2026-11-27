@@ -14,9 +14,9 @@ function writeMonoWav(filePath: string, samples: Float32Array): void {
   buffer.writeUInt32LE(36 + dataBytes, 4);
   buffer.write("WAVE", 8);
   buffer.write("fmt ", 12);
-  buffer.writeUInt32LE(16, 16); // PCM chunk size
-  buffer.writeUInt16LE(1, 20); // PCM format
-  buffer.writeUInt16LE(1, 22); // Mono
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
   buffer.writeUInt32LE(SAMPLE_RATE, 24);
   buffer.writeUInt32LE(SAMPLE_RATE * 2, 28);
   buffer.writeUInt16LE(2, 32);
@@ -40,7 +40,7 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-// 1. tick.wav: ~0.08s crisp precision Swiss woodblock/mechanical click
+// 1. tick.wav: ~0.085s crisp precision woodblock/mechanical click
 function genTick(): Float32Array {
   const len = Math.floor(SAMPLE_RATE * 0.085);
   const out = new Float32Array(len);
@@ -57,7 +57,7 @@ function genTick(): Float32Array {
   return out;
 }
 
-// 2. click.wav: ~0.06s muted precision shutter snap
+// 2. click.wav: ~0.065s muted precision mechanical latch snap
 function genClick(): Float32Array {
   const len = Math.floor(SAMPLE_RATE * 0.065);
   const out = new Float32Array(len);
@@ -74,30 +74,31 @@ function genClick(): Float32Array {
   return out;
 }
 
-// 3. whoosh.wav: ~0.32s soft band-passed pink-ish noise swell with Hann envelope
+// 3. whoosh.wav: ~0.36s warmer swept filter swell for whip-pans & zoom-throughs
 function genWhoosh(): Float32Array {
-  const dur = 0.32;
+  const dur = 0.36;
   const len = Math.floor(SAMPLE_RATE * dur);
   const out = new Float32Array(len);
   const rand = seededRandom(303);
-  let b0 = 0, b1 = 0, b2 = 0, prevOut = 0;
+  let b0 = 0, b1 = 0, b2 = 0, lp1 = 0, lp2 = 0;
   for (let i = 0; i < len; i++) {
     const u = i / (len - 1);
-    const env = Math.sin(Math.PI * u) ** 1.6;
+    const env = Math.sin(Math.PI * u) ** 1.45;
     const white = rand();
     b0 = 0.99765 * b0 + white * 0.099046;
     b1 = 0.963 * b1 + white * 0.2965164;
     b2 = 0.57 * b2 + white * 1.0526913;
-    const pink = (b0 + b1 + b2 + white * 0.1848) * 0.12;
-    // Gentle sweep lowpass + highpass feel
-    const cutoff = 0.06 + 0.18 * Math.sin(Math.PI * u);
-    prevOut = prevOut + cutoff * (pink - prevOut);
-    out[i] = prevOut * env * 0.55;
+    const pink = (b0 + b1 + b2 + white * 0.1848) * 0.14;
+    const cutoff = 0.05 + 0.28 * Math.sin(Math.PI * u) ** 1.2;
+    lp1 = lp1 + cutoff * (pink - lp1);
+    lp2 = lp2 + cutoff * (lp1 - lp2);
+    const subAir = Math.sin(2 * Math.PI * (90 + 110 * u) * (i / SAMPLE_RATE)) * 0.08;
+    out[i] = (lp2 * 1.25 + subAir) * env * 0.62;
   }
   return out;
 }
 
-// 4. chime.wav: ~0.55s warm minimal two-harmonic editorial ping
+// 4. chime.wav: ~0.55s warm two-harmonic ping for key revelations
 function genChime(): Float32Array {
   const dur = 0.55;
   const len = Math.floor(SAMPLE_RATE * dur);
@@ -105,32 +106,66 @@ function genChime(): Float32Array {
   for (let i = 0; i < len; i++) {
     const t = i / SAMPLE_RATE;
     const env = Math.exp(-t * 7.2) * (1 - Math.exp(-t * 320));
-    const f1 = 880; // A5
-    const f2 = 1318.5; // E6
     const sig =
-      Math.sin(2 * Math.PI * f1 * t) * 0.5 +
-      Math.sin(2 * Math.PI * f2 * t) * 0.22 * Math.exp(-t * 4);
+      Math.sin(2 * Math.PI * 880 * t) * 0.5 +
+      Math.sin(2 * Math.PI * 1318.5 * t) * 0.22 * Math.exp(-t * 4);
     out[i] = sig * env * 0.45;
   }
   return out;
 }
 
-// 5. editorial-pulse.wav: ~64s minimal, warm, loop-safe ambient editorial chord bed
+// 5. pop.wav: ~0.09s crisp bouncy Kurzgesagt squash-and-stretch pop
+function genPop(): Float32Array {
+  const dur = 0.09;
+  const len = Math.floor(SAMPLE_RATE * dur);
+  const out = new Float32Array(len);
+  let phase = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / SAMPLE_RATE;
+    const u = i / (len - 1);
+    const freq = 290 + 680 * Math.min(1, u * 2.2) * Math.exp(-u * 1.1);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    const env = Math.exp(-t * 42) * (1 - Math.exp(-t * 1600));
+    const sig = Math.sin(phase) * 0.72 + Math.sin(phase * 2) * 0.16;
+    out[i] = sig * env * 0.62;
+  }
+  return out;
+}
+
+// 6. impact.wav: ~0.24s soft low-end sub-thud + crisp mechanical snap
+function genImpact(): Float32Array {
+  const dur = 0.24;
+  const len = Math.floor(SAMPLE_RATE * dur);
+  const out = new Float32Array(len);
+  const rand = seededRandom(606);
+  let phase = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / SAMPLE_RATE;
+    const freq = 48 + 115 * Math.exp(-t * 28);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    const subEnv = Math.exp(-t * 14) * (1 - Math.exp(-t * 900));
+    const snapEnv = Math.exp(-t * 95);
+    const sub = Math.sin(phase) * 0.75 * subEnv;
+    const snap = (Math.sin(2 * Math.PI * 980 * t) * 0.35 + rand() * 0.25) * snapEnv;
+    out[i] = (sub + snap) * 0.65;
+  }
+  return out;
+}
+
+// 7. editorial-pulse.wav: ~64s minimal, warm, loop-safe ambient chord bed
 function genEditorialBgm(): Float32Array {
-  // 16 bars at 120 BPM? Use 8-second loop (4 bars at 120 BPM) repeated 8x = 64s, seamless loop
   const barSec = 2.0;
   const loopBars = 4;
-  const loopSec = barSec * loopBars; // 8.0s
+  const loopSec = barSec * loopBars;
   const totalSec = 64.0;
   const len = Math.floor(SAMPLE_RATE * totalSec);
   const out = new Float32Array(len);
 
-  // Warm minimalist progression: Cmaj9 -> Am9 -> Fmaj9 -> G6
   const chords = [
-    [130.81, 196.0, 246.94, 293.66], // C3, G3, B3, D4
-    [110.0, 164.81, 246.94, 261.63], // A2, E3, B3, C4
-    [87.31, 174.61, 220.0, 261.63],  // F2, F3, A3, C4
-    [98.0, 196.0, 246.94, 293.66],   // G2, G3, B3, D4
+    [130.81, 196.0, 246.94, 293.66],
+    [110.0, 164.81, 246.94, 261.63],
+    [87.31, 174.61, 220.0, 261.63],
+    [98.0, 196.0, 246.94, 293.66],
   ];
 
   for (let i = 0; i < len; i++) {
@@ -140,12 +175,10 @@ function genEditorialBgm(): Float32Array {
     const barLocal = loopT - barIdx * barSec;
     const chord = chords[barIdx];
 
-    // Smooth crossfade envelope per bar so chord transitions never click
     const barEnv =
       Math.min(1, barLocal / 0.14) *
       Math.min(1, (barSec - barLocal) / 0.14);
 
-    // Subtle soft pulse every 0.5s (120 BPM quarter pulse)
     const beatLocal = loopT % 0.5;
     const pulse = 0.72 + 0.28 * Math.exp(-beatLocal * 5.5);
 
@@ -156,14 +189,11 @@ function genEditorialBgm(): Float32Array {
       pad += Math.sin(2 * Math.PI * freq * t) * weight;
     }
 
-    // Soft marimba-like harmonic pluck on beat 1 & 3 of each bar
-    let pluck = 0;
     const halfBarLocal = barLocal % 1.0;
     const pluckFreq = barLocal < 1.0 ? chord[2] * 2 : chord[3] * 2;
     const pluckEnv = Math.exp(-halfBarLocal * 6.5) * (1 - Math.exp(-halfBarLocal * 240));
-    pluck = Math.sin(2 * Math.PI * pluckFreq * t) * pluckEnv * 0.12;
+    const pluck = Math.sin(2 * Math.PI * pluckFreq * t) * pluckEnv * 0.12;
 
-    // Loop fade at very start and very end of 64s file
     const loopFadeIn = Math.min(1, t / 0.05);
     const loopFadeOut = Math.min(1, (totalSec - t) / 0.05);
 
@@ -181,6 +211,8 @@ writeMonoWav(path.join(assetsDir, "sfx", "tick.wav"), genTick());
 writeMonoWav(path.join(assetsDir, "sfx", "click.wav"), genClick());
 writeMonoWav(path.join(assetsDir, "sfx", "whoosh.wav"), genWhoosh());
 writeMonoWav(path.join(assetsDir, "sfx", "chime.wav"), genChime());
+writeMonoWav(path.join(assetsDir, "sfx", "pop.wav"), genPop());
+writeMonoWav(path.join(assetsDir, "sfx", "impact.wav"), genImpact());
 writeMonoWav(path.join(assetsDir, "bgm", "editorial-pulse.wav"), genEditorialBgm());
 
 console.log("Generated CC0 SFX & BGM WAV assets in", assetsDir);

@@ -1,68 +1,66 @@
-# OdinVC Editorial Swiss / Kinetic Motion System
+# OdinVC Cinema Motion Design Bible (v2)
 
-OdinVC's signature look blends **International Typographic Style (Swiss grid discipline, bold hierarchy, generous negative space, restrained color)** with **crisp kinetic motion**.
-
----
-
-## 1. Canvas & Color Tokens (`getPalette`)
-
-Two curated canvas modes:
-- **`paper` (Default)**: Warm archival off-white `#F7F5F0`, surface `#EFECE4`, deep ink `#141413`, muted `#5C5A54`, hairline `#D4CFC4`.
-- **`ink` (Dark Editorial)**: Deep charcoal `#111113`, surface `#1B1B1F`, crisp ivory `#F4F2EC`, muted `#9B9890`, hairline `#2E2E35`.
-
-Curated single accents (`accentColor` in `script.json` or custom hex):
-- `vermilion` (`#E63B2E`) — default Swiss accent, high energy, general explainers
-- `cobalt` (`#1D4ED8`) — security, networks, engineering, fintech
-- `forest` (`#15803D`) — sustainability, biology, growth, climate
-- `ochre` (`#D97706`) — history, economics, energy, hardware
-- `teal` (`#0F766E`) — science, medicine, AI systems, data
-
-**Rule:** Never introduce random gradients, neon glows, or 4+ competing accent hues. Use `palette.ink`, `palette.muted`, `palette.surface`, `palette.hairline`, and **one** `palette.accent`.
+OdinVC v2 creates **Kurzgesagt-inspired flat-vector cinema explainers**: rich layered worlds, continuous camera motion, parallax depth, tactile physics, and seamless visual bridges—**never PowerPoint slides**.
 
 ---
 
-## 2. Safe Coordinates (`SWISS_GRID`)
+## 1. The Zero PowerPoint Rule
 
-- Frame: `1920 x 1080` @ `30fps`
-- Horizontal margins: `80px` left & right (`stageWidth = 1760px`)
-- Running top header: `y = 36..84` (managed automatically by `<SwissStage>`)
-- **Active Content Stage**: `y = 112..868` -> **`1760 x 756px` inside `<SwissStage>`**
-- Bottom caption band: `y = 888..1024` (managed automatically by `<EditorialCaptions>`)
-
-Use `<GridRow>` and `<GridCol span={1..12}>` (or exact percentages/flex layouts) inside the `1760x756px` stage. Leave at least `24px–40px` breathing room at top and bottom of the stage.
+- **NO** running slide headers (`01 / 06` top bars) or visible column grid lines.
+- **NO** "left headline + right diagram box" layouts or bordered summary cards.
+- **NO** bullet points or paragraphs on screen. On-screen text is **0–5 punchy words** integrated naturally into the world (e.g., an object badge or kinetic hero emblem).
+- **Show, don't label**: Instead of a card saying *"Data gets intercepted"*, animate a glowing envelope ripping open on a wire while a crimson radar eye drone swoops down and pulls out keys and cookies.
 
 ---
 
-## 3. Typography (`SWISS_TYPE`)
+## 2. Atmosphere & Color (`CinemaCanvas` + `CINEMA_MOODS`)
 
-Loaded automatically from `@remotion/google-fonts`:
-- **Display / Headings**: `Plus Jakarta Sans` (`display` 88px/800, `h1` 64px/700, `h2` 42px/700, `h3` 28px/600)
-- **Body & Captions**: `Inter` (`body` 24px/400, `caption` 30px/600)
-- **Technical / Metadata**: `JetBrains Mono` (`mono` 16px/500 uppercase, `letterSpacing: 0.08em`)
+`<CinemaCanvas>` renders a `1920x1080` deep atmospheric gradient (`bgTop -> bgBottom`), radial center glow, drifting subtle cosmic/ambient bokeh particles, soft edge vignette, and a whisper-thin `4px` top-edge progress line.
 
-**Rule:** Every scene should have clear scale contrast—e.g. a `16px` mono `<Eyebrow>`, a `56–88px` bold headline, and concise `20–24px` supporting labels.
+Pass `moodSegments` so the world's sky/atmosphere **morphs smoothly** across scene boundaries:
+- `cosmos` — Deep twilight indigo `#0B1026 -> #171C42`, cyan/blue/gold accents (Hooks, synthesis, big-picture concepts)
+- `alert` — Deep crimson plum `#1E0B1A -> #381226`, coral/rose/gold accents (Dangers, bugs, attacks, failures)
+- `vault` — Deep oceanic teal `#071E26 -> #0E333E`, mint/cyan/gold accents (Security, locks, engineering)
+- `observatory` — Royal violet `#13112E -> #251E54`, sky/lavender/gold accents (Verification, science, trust)
+- `tunnel` — Abyssal cyan `#061529 -> #0A2847`, electric cyan/gold accents (High-speed flow, data pipelines)
+- `sunrise` — Warm twilight `#141432 -> #2D1E4F`, amber/sky/teal accents (Resolution, clarity, takeaway)
 
----
-
-## 4. Motion Helpers & Pacing (`@odin/core`)
-
-- `enterUp(frame, fps, delayFrames, distance)` — staggered entrance (`delayFrames` in steps of `5–8` frames)
-- `enterScale(frame, fps, delayFrames, from)` — subtle focal scale-in (`0.92 -> 1`)
-- `revealClip(frame, fps, delayFrames, "up" | "left")` — Swiss editorial mask wipe
-- `drawProgress(frame, fps, delayFrames)` — drives SVG `strokeDasharray` / `strokeDashoffset` line drawing (`strokeDashoffset = pathLen * (1 - p)`)
-- `ruleProgress(frame, fps, delayFrames)` — drives `<Hairline progress={...} />` horizontal wipes
-- `countUp(frame, startFrame, durationFrames, target)` — smooth numeric stat roll-up
-- `sceneFadeOut(frame, scene.durationInFrames, 6)` — clean 6-frame exit fade on every scene root
+### Multi-Tone Flat-Vector Shading
+Never use flat 1-color circles or rectangles for hero objects. Give every hero illustration:
+- Base silhouette fill + **darker shadow band** (right/bottom edge) + **crisp lighter highlight rim** (top/left edge)
+- Soft radial SVG glow (`<radialGradient>`) behind active energy sources (keys, packets, shields, cores)
+- Clean `2px–3px` inner detail lines so shapes read instantly at 1080p.
 
 ---
 
-## 5. Anti-"AI Slop" Laws
+## 3. Continuous Camera & Parallax (`CameraRig` + `ParallaxLayer`)
 
-1. **No Wall-of-Text Cards**: Never put a full paragraph inside a card. On-screen copy per scene must stay under ~18 words.
-2. **Bespoke SVG Diagrams Over Generic Boxes**: Illustrate mechanisms with clean geometric SVG diagrams (nodes, arrows, timelines, padlocks, waveforms, bar charts, split panes) using `2px–3px` strokes, crisp `rx={4..8}` corners, and animated `drawProgress` paths.
-3. **Asymmetric Swiss Balance**: Pair a `5-column` typographic anchor (eyebrow + headline + short subline) with a `7-column` animated SVG stage, or use full-width `12-column` architectural diagrams / 3-column ruled grids (`borderTop: 2px solid ink`).
-4. **Rhythmic Stagger**: Animate elements in sequence (`frame 0` rule/eyebrow -> `frame 6` headline -> `frame 14` SVG frame -> `frame 22+` diagram steps synced to narration beats).
-5. **Restrained SFX (`SfxCue[]`)**:
-   - `whoosh` (`volume: 0.16`) at major scene switches (not every single scene if back-to-back feels busy; e.g., scenes 1, 3, 5)
-   - `tick` or `click` (`volume: 0.18`) when key diagram nodes or counters lock in
-   - `chime` (`volume: 0.20`) once on the climax or final takeaway reveal
+The camera must **never sit static for an entire scene**. Author a global `CameraKeyframe[]` array spanning `0` to `totalFrames`:
+- `ambientDrift={true}` adds organic subtle floating breath (`±5px`, `±0.006` zoom) automatically.
+- Layer scenes with `<ParallaxLayer depth={...}>`:
+  - `depth={0.25}` — Distant skyline silhouettes, nebulae, faint grid rings
+  - `depth={0.55}` — Midground hills, towers, secondary props
+  - `depth={1.0}` — Hero actors, diagrams, flying objects
+  - `depth={1.3}` — Foreground dust motes, speed streaks, floating shards
+
+---
+
+## 4. Five Signature Scene-to-Scene Bridges
+
+Overlap `<Sequence>` ranges by ~16–20 frames (`from={Math.max(0, s.startFrame - 16)}`, `durationInFrames={s.durationInFrames + 32}`) and bridge scenes visually:
+1. **Whip-Pan Track**: Follow a moving object rightward (`cam.x: 0 -> +1600` or slide outgoing layer left while incoming layer sweeps in from right with `whipProgress`).
+2. **Rising Shutter / Vault Morph**: A massive geometric structure (padlock, curtain, terrain) rises from below to cover the outgoing scene.
+3. **Vertical Pan Reveal**: Camera pans smoothly upward (`cam.y` shift) from ground-level mechanism to an overarching tower/system.
+4. **Zoom-Through Portal**: Camera dives straight into a glowing center element (`zoom: 1.0 -> 4.5`) until it fills the frame, emerging inside the next world.
+5. **Pull-Back Synthesis**: Camera pulls back (`zoom: 1.8 -> 1.0`) to reveal how all earlier pieces fit together as one unified orbital machine.
+
+---
+
+## 5. Word-Synced Micro-Beats & Tactile SFX
+
+Use `wordFrame(timing, sceneIndex, /keyword/i)` so major visual actions snap to the **exact syllable** the narrator speaks the keyword:
+- `squashPop(frame, fps, triggerFrame)` — bouncy object spawn
+- `burstParticles(frame, triggerFrame, count, maxRadius, seed)` — geometric spark/shard bursts on locks, impacts, and shatters
+- `cubicBezierPoint(t, p0, p1, p2, p3)` — smooth curved flight paths for packets/envelopes/ships
+- `idleFloat` / `idlePulse` — keeps settled hero objects breathing continuously
+- Match SFX cues to actions: `pop` (appearances), `click`/`tick` (steps/latches), `impact` (locks/seals), `whoosh` (camera whips/zooms), `chime` (big synthesis).
