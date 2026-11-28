@@ -10,8 +10,8 @@ Automatically selected when `ODIN_VC_TTS_PROVIDER` is unset or `edge`. Uses `@an
 
 | Language (`script.json`) | Default Neural Voice | Notes |
 | :--- | :--- | :--- |
-| `en` (English) | `en-US-AndrewMultilingualNeural` | Warm, clear documentary/editorial tone (Alt: `en-US-AriaNeural`, `en-US-BrianNeural`) |
-| `id` (Indonesian) | `id-ID-ArdiNeural` | Natural Indonesian male (Alt: `id-ID-GadisNeural`) |
+| `en` (English) | `en-US-BrianMultilingualNeural` | Warm, authoritative cinematic narrator (Alts: `en-US-AvaMultilingualNeural`, `en-US-EmmaMultilingualNeural`, `en-GB-RyanNeural`, `en-US-RogerNeural`) |
+| `id` (Indonesian) | `id-ID-GadisNeural` | Bright, lively Indonesian female (Alt: `id-ID-ArdiNeural`) |
 | `es` (Spanish) | `es-ES-AlvaroNeural` | Clear neutral Castilian (Alt: `es-MX-JorgeNeural`) |
 | `fr` (French) | `fr-FR-HenriNeural` | Editorial French (Alt: `fr-FR-DeniseNeural`) |
 | `de` (German) | `de-DE-ConradNeural` | Crisp German (Alt: `de-DE-KatjaNeural`) |
@@ -24,7 +24,26 @@ Automatically selected when `ODIN_VC_TTS_PROVIDER` is unset or `edge`. Uses `@an
 | `it` (Italian) | `it-IT-DiegoNeural` | Clear Italian |
 | `nl` (Dutch) | `nl-NL-MaartenNeural` | Clear Dutch |
 
-Override any voice per project in `script.json` via `"voice": "..."` or `--voice <id>`.
+Override any voice per project in `script.json` via top-level `"voice"`, `"rate"`, `"pitch"`, CLI flags `--voice <id> --rate <pct> --pitch <hz>`, or **per-scene prosody overrides** inside individual `scenes[]` items:
+
+```json
+{
+  "id": "04-bloodstream",
+  "title": "Awakening the T Cell",
+  "rate": "+20%",
+  "pitch": "+4Hz",
+  "narration": "The alert rockets through your bloodstream..."
+}
+```
+
+### Lively Voice & Pacing Options
+
+By default, Edge TTS synthesizes with `--rate "+12%"` and `--pitch "+2Hz"`, trims trailing dead silence between scenes, tightens pauses (`130ms` between scenes, `380ms` outro), and applies vocal presence EQ. Note that Edge TTS requires pitch values in Hz (e.g., `+2Hz`, `-5Hz`, not `%`).
+
+- `en-US-BrianMultilingualNeural` — Default warm, authoritative cinematic narrator.
+- `en-US-AvaMultilingualNeural` — Expressive, friendly modern explainer voice.
+- `en-US-RogerNeural` — Energetic, lively US male voice.
+- `id-ID-GadisNeural` / `id-ID-ArdiNeural` — Indonesian female (default) / male.
 
 ---
 

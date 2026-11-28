@@ -37,12 +37,11 @@ function collectFilesSorted(dir) {
   return out.sort();
 }
 
-function computeTemplateHash(templateDir, scriptsDir, assetsDir) {
+function computeTemplateHash(templateDir, scriptsDir) {
   const hash = crypto.createHash("sha256");
   const files = [
     ...collectFilesSorted(templateDir),
     ...collectFilesSorted(scriptsDir).filter((f) => f.endsWith(".ts")),
-    ...collectFilesSorted(assetsDir),
   ];
   for (const f of files) {
     hash.update(path.relative(SKILL_DIR, f));
@@ -117,6 +116,7 @@ export function ensureRuntime(options = {}) {
   const {
     cacheDir,
     forceInstall = false,
+    forceSfx = false,
     skipBrowser = false,
     quiet = false,
   } = options;
@@ -128,7 +128,8 @@ export function ensureRuntime(options = {}) {
 
   const templatePkgPath = path.join(templateDir, "package.json");
   const packageHash = sha256File(templatePkgPath);
-  const templateHash = computeTemplateHash(templateDir, scriptsDir, assetsDir);
+  const templateHash = computeTemplateHash(templateDir, scriptsDir);
+  const sfxHash = sha256File(path.join(scriptsDir, "generate-sfx.ts"));
   const manifestPath = path.join(runtimeDir, ".odin-vc-manifest.json");
 
   let manifest = {};
@@ -147,8 +148,15 @@ export function ensureRuntime(options = {}) {
   const needsInstall = forceInstall || !hasNodeModules || manifest.packageHash !== packageHash;
   const needsBrowser = !skipBrowser && (needsInstall || !manifest.browserEnsured);
   const needsSync = forceInstall || needsInstall || manifest.templateHash !== templateHash;
+  const needsSfx =
+    forceSfx ||
+    forceInstall ||
+    needsInstall ||
+    manifest.sfxHash !== sfxHash ||
+    !fs.existsSync(path.join(runtimeDir, "public", "assets", "sfx", "whoosh.wav")) ||
+    !fs.existsSync(path.join(runtimeDir, "public", "assets", "bgm", "stem-curiosity.wav"));
 
-  if (!needsSync && !needsBrowser) {
+  if (!needsSync && !needsBrowser && !needsSfx) {
     return runtimeDir;
   }
 
@@ -185,10 +193,6 @@ export function ensureRuntime(options = {}) {
         );
       }
     }
-
-    if (fs.existsSync(assetsDir)) {
-      copyDirRecursive(assetsDir, path.join(runtimeDir, "public", "assets"));
-    }
   }
 
   if (needsInstall) {
@@ -196,6 +200,17 @@ export function ensureRuntime(options = {}) {
       console.log(`[odin-vc] Installing cached Remotion runtime at ${runtimeDir}...`);
     }
     runNpmInstall(runtimeDir);
+  }
+
+  if (needsSfx) {
+    const runtimeScriptsDir = path.join(runtimeDir, "scripts");
+    const outAssetsDir = path.join(runtimeDir, "public", "assets");
+    runTsxScript(runtimeDir, path.join(runtimeScriptsDir, "generate-sfx.ts"), ["--out", outAssetsDir]);
+    fs.rmSync(path.join(outAssetsDir, "bgm", "editorial-pulse.wav"), { force: true });
+  }
+
+  if (needsSync && fs.existsSync(assetsDir)) {
+    copyDirRecursive(assetsDir, path.join(runtimeDir, "public", "assets"));
   }
 
   if (needsBrowser) {
@@ -206,7 +221,8 @@ export function ensureRuntime(options = {}) {
   const nextManifest = {
     packageHash,
     templateHash,
-    browserEnsured: manifest.browserEnsured || !skipBrowser,
+    sfxHash,
+    browserEnsured: Boolean(manifest.browserEnsured || !skipBrowser),
     syncedAt: new Date().toISOString(),
   };
   fs.writeFileSync(manifestPath, JSON.stringify(nextManifest, null, 2));

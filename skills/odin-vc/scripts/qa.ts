@@ -23,6 +23,46 @@ interface QaFrameEntry {
   path: string;
 }
 
+interface QaSheetEntry {
+  label: string;
+  path: string;
+  covers: string[];
+}
+
+function stitchContactSheet(
+  tilePaths: string[],
+  cols: number,
+  tileW: number,
+  tileH: number,
+  outPath: string
+): void {
+  if (tilePaths.length === 0) return;
+  const inputs = tilePaths.flatMap((p) => ["-i", p]);
+  let filterComplex: string;
+  if (tilePaths.length === 1) {
+    filterComplex = `[0:v]scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease,pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2:color=#050b16,setsar=1[out]`;
+  } else {
+    const scaled = tilePaths.map(
+      (_, i) =>
+        `[${i}:v]scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease,pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2:color=#050b16,setsar=1[v${i}]`
+    );
+    const layout = tilePaths
+      .map((_, i) => `${(i % cols) * tileW}_${Math.floor(i / cols) * tileH}`)
+      .join("|");
+    const stackInputs = tilePaths.map((_, i) => `[v${i}]`).join("");
+    filterComplex = `${scaled.join(";")};${stackInputs}xstack=inputs=${tilePaths.length}:layout=${layout}:fill=#050b16[out]`;
+  }
+
+  const ff = spawnSync(
+    "ffmpeg",
+    ["-y", ...inputs, "-filter_complex", filterComplex, "-map", "[out]", "-q:v", "3", outPath],
+    { encoding: "utf8" }
+  );
+  if (ff.status !== 0) {
+    throw new Error(`ffmpeg contact sheet failed for ${path.basename(outPath)}:\n${ff.stderr}`);
+  }
+}
+
 async function runInBatches<T>(
   items: T[],
   batchSize: number,
@@ -88,6 +128,12 @@ async function main() {
         break;
       }
     }
+    const dashWord = rawTiming.words.find((w) => /[—–]/.test(w.text));
+    if (dashWord) {
+      warnings.push(
+        `Caption hygiene: found em/en-dash in "${dashWord.text}" — replace with comma or period.`
+      );
+    }
   }
 
   let frameCursor = 0;
@@ -134,6 +180,7 @@ async function main() {
   }
 
   const exportedFrames: QaFrameEntry[] = [];
+  const exportedSheets: QaSheetEntry[] = [];
   let bundleMs = 0;
   let stillsMs = 0;
   let cacheHit = false;
@@ -148,7 +195,15 @@ async function main() {
     );
 
     const tStills = Date.now();
-    const browser = await openBrowser("chrome");
+    let browser: Awaited<ReturnType<typeof openBrowser>>;
+    try {
+      browser = await openBrowser("chrome", { chromiumOptions: { gl: "angle" } });
+    } catch (err) {
+      console.warn(
+        `[odin-vc:qa] ANGLE browser launch failed (${err instanceof Error ? err.message : String(err)}); falling back to default chrome...`
+      );
+      browser = await openBrowser("chrome");
+    }
 
     try {
       const composition = await selectComposition({
@@ -198,15 +253,21 @@ async function main() {
 
         const earlyFrame = Math.min(
           timing.totalFrames - 1,
-          s.startFrame + Math.round(s.durationInFrames * 0.25)
+          s.startFrame + Math.round(s.durationInFrames * 0.2)
+        );
+        const midFrame = Math.min(
+          timing.totalFrames - 1,
+          s.startFrame + Math.round(s.durationInFrames * 0.5)
         );
         const lateFrame = Math.min(
           timing.totalFrames - 1,
-          s.startFrame + Math.round(s.durationInFrames * 0.72)
+          s.startFrame + Math.round(s.durationInFrames * 0.8)
         );
 
-        const earlyLabel = `${String(i + 1).padStart(2, "0")}a-${s.id}-early`;
-        const lateLabel = `${String(i + 1).padStart(2, "0")}b-${s.id}-late`;
+        const idxPad = String(i + 1).padStart(2, "0");
+        const earlyLabel = `${idxPad}a-${s.id}-early`;
+        const midLabel = `${idxPad}b-${s.id}-mid`;
+        const lateLabel = `${idxPad}c-${s.id}-late`;
 
         stillJobs.push(
           {
@@ -214,6 +275,13 @@ async function main() {
             sceneId: s.id,
             frame: earlyFrame,
             outPath: path.join(qaFramesDir, `${earlyLabel}.jpg`),
+            scale: 0.5,
+          },
+          {
+            label: midLabel,
+            sceneId: s.id,
+            frame: midFrame,
+            outPath: path.join(qaFramesDir, `${midLabel}.jpg`),
             scale: 0.5,
           },
           {
@@ -249,7 +317,7 @@ async function main() {
         ),
       ];
 
-      await runInBatches(allRenderJobs, 6, async (job) => {
+      await runInBatches(allRenderJobs, 4, async (job) => {
         await renderStill({
           composition,
           serveUrl,
@@ -303,13 +371,56 @@ async function main() {
       }
 
       exportedFrames.sort((a, b) => a.frame - b.frame || a.label.localeCompare(b.label));
+
+      // Stitch token-efficient QA contact sheets (2-3 sheets cover all scenes + bridges + outro)
+      const sceneStills = stillJobs.filter((j) => j.label !== "99-outro-end");
+      for (let chunkIdx = 0; chunkIdx < sceneStills.length; chunkIdx += 9) {
+        const chunk = sceneStills.slice(chunkIdx, chunkIdx + 9);
+        const sheetNum = Math.floor(chunkIdx / 9) + 1;
+        const sheetLabel = `sheet-scenes-${sheetNum}`;
+        const sheetPath = path.join(qaFramesDir, `${sheetLabel}.jpg`);
+        stitchContactSheet(
+          chunk.map((c) => c.outPath),
+          3,
+          640,
+          360,
+          sheetPath
+        );
+        exportedSheets.push({
+          label: sheetLabel,
+          path: sheetPath,
+          covers: chunk.map((c) => c.label),
+        });
+      }
+
+      const bridgeAndOutro = [
+        ...bridgeJobs.map((b) => ({ label: b.label, path: b.stripPath })),
+        ...stillJobs
+          .filter((j) => j.label === "99-outro-end")
+          .map((j) => ({ label: j.label, path: j.outPath })),
+      ];
+      if (bridgeAndOutro.length > 0) {
+        const bridgeSheetPath = path.join(qaFramesDir, "sheet-bridges.jpg");
+        stitchContactSheet(
+          bridgeAndOutro.map((item) => item.path),
+          2,
+          960,
+          540,
+          bridgeSheetPath
+        );
+        exportedSheets.push({
+          label: "sheet-bridges",
+          path: bridgeSheetPath,
+          covers: bridgeAndOutro.map((item) => item.label),
+        });
+      }
     } finally {
       await browser.close({ silent: false });
     }
 
     stillsMs = Date.now() - tStills;
     console.log(
-      `[odin-vc:qa] Exported ${exportedFrames.length} QA artifacts in ${(stillsMs / 1000).toFixed(2)}s.`
+      `[odin-vc:qa] Exported ${exportedFrames.length} QA artifacts + ${exportedSheets.length} contact sheets in ${(stillsMs / 1000).toFixed(2)}s.`
     );
   }
 
@@ -327,6 +438,7 @@ async function main() {
       issues,
       warnings,
     },
+    sheets: exportedSheets,
     frames: exportedFrames,
   };
 

@@ -93,17 +93,15 @@ export const EditorialCaptions = ({
     >
       <div
         style={{
-          backgroundColor: isCinema ? "rgba(8, 12, 28, 0.90)" : palette.captionBg,
-          border: isCinema
-            ? "1px solid rgba(255, 255, 255, 0.18)"
-            : `1px solid ${palette.captionBorder}`,
-          borderRadius: isCinema ? 12 : 8,
-          padding: isPortrait ? "16px 26px" : isCinema ? "14px 30px" : "16px 32px",
+          backgroundColor: "transparent",
+          border: "none",
+          borderRadius: 0,
+          padding: "6px 16px",
           maxWidth: isPortrait ? 940 : 1440,
           textAlign: "center",
-          boxShadow: isCinema
-            ? "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 34px rgba(0, 0, 0, 0.44)"
-            : "0 12px 32px rgba(0, 0, 0, 0.14)",
+          boxShadow: "none",
+          textShadow:
+            "0 2px 14px rgba(0, 0, 0, 0.96), 0 1px 4px rgba(0, 0, 0, 0.98), 0 0 26px rgba(0, 0, 0, 0.75)",
           whiteSpace: "pre-wrap",
         }}
       >
@@ -112,15 +110,10 @@ export const EditorialCaptions = ({
           const isSpoken = timeMs > token.toMs;
           const hasLeadingSpace = token.text.startsWith(" ");
           const wordText = hasLeadingSpace ? token.text.slice(1) : token.text;
-          const baseColor = isCinema
-            ? isSpoken
-              ? "#F8FAFC"
-              : "rgba(248, 250, 252, 0.72)"
-            : isSpoken
-              ? palette.captionText
-              : palette.mode === "paper"
-                ? "rgba(247, 245, 240, 0.72)"
-                : "rgba(20, 20, 19, 0.68)";
+          const cleanWord = wordText.replace(/[—–]/g, ",");
+          const baseColor = isSpoken
+            ? "#F8FAFC"
+            : "rgba(248, 250, 252, 0.78)";
 
           return (
             <span
@@ -141,7 +134,7 @@ export const EditorialCaptions = ({
                   textUnderlineOffset: isActive ? "6px" : undefined,
                 }}
               >
-                {wordText}
+                {cleanWord}
               </span>
             </span>
           );

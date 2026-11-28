@@ -12,10 +12,11 @@ Usage:
   node skills/odin-vc/scripts/odin-vc.mjs <command> [options]
 
 Commands:
-  setup     Install/sync the cached Remotion runtime & Chromium
+  setup     Install/sync the cached Remotion runtime, Chromium, & audio assets
+  sfx       Regenerate all 26 DSP foley WAVs & 3 mood stems into runtime cache
   media     Fetch images, video clips, or commentary from the web
   tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
-  qa        Run tsc, audio sync checks, and export keyframe JPEGs & 2x2 bridge filmstrips
+  qa        Run tsc, audio sync checks, and export keyframe JPEGs, bridge strips & contact sheets
   render    Render final H.264/AAC MP4 (16:9 or 9:16, 30/60fps, --draft)
 `);
 }
@@ -42,6 +43,16 @@ if (command === "setup") {
     skipBrowser: rest.includes("--skip-browser"),
   });
   console.log(`[odin-vc] Setup complete: ${runtimeDir}`);
+  process.exit(0);
+}
+
+if (command === "sfx") {
+  const runtimeDir = ensureRuntime({
+    cacheDir: parseFlagValue(rest, "--cache-dir"),
+    forceSfx: true,
+    skipBrowser: true,
+  });
+  console.log(`[odin-vc] SFX & BGM stems regenerated: ${path.join(runtimeDir, "public", "assets")}`);
   process.exit(0);
 }
 

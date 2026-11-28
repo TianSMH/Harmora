@@ -64,11 +64,27 @@ export type SfxName =
   | "lock-clunk"
   | "shatter"
   | "paper-snap"
-  | "riser-whoosh";
+  | "riser-whoosh"
+  | "sub-boom"
+  | "supernova-blast"
+  | "gravity-warp"
+  | "cosmic-riser"
+  | "plasma-whoosh"
+  | "fluid-swoosh"
+  | "membrane-plunge"
+  | "receptor-lock"
+  | "rna-inject"
+  | "cell-burst"
+  | "macrophage-gulp"
+  | "cytokine-sonar"
+  | "arterial-rush"
+  | "tcell-ignite"
+  | "antibody-volley"
+  | "dawn-shimmer";
 
 export interface SfxCue {
   frame: number;
-  sound: SfxName;
+  sound: SfxName | (string & {});
   volume?: number;
 }
 
@@ -87,6 +103,8 @@ export interface ScriptScene {
   eyebrow?: string;
   narration: string;
   visualBeat: string;
+  rate?: string;
+  pitch?: string;
   pauseAfterMs?: number;
 }
 
@@ -96,6 +114,8 @@ export interface ScriptSpec {
   topicTag: string;
   language?: string;
   voice?: string;
+  rate?: string;
+  pitch?: string;
   palette?: PaletteMode;
   accentColor?: string;
   bgm?: boolean | string;

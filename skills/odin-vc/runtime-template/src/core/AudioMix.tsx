@@ -62,7 +62,7 @@ export const AudioMix = ({
   const { fps, durationInFrames } = useVideoConfig();
   const resolvedNarrationSrc =
     narrationSrc ?? `${(timing.assetPrefix ?? "active").replace(/^\/+|\/+$/g, "")}/narration.mp3`;
-  const sfxFrames = Math.max(45, Math.round(fps * 1.5));
+  const sfxFrames = Math.max(105, Math.round(fps * 3.5));
   const fadeInFrames = Math.round(fps * 0.8);
   const fadeOutFrames = Math.round(fps * 1.2);
   const crossfadeFrames = Math.round(fps * 0.8);
@@ -79,10 +79,18 @@ export const AudioMix = ({
       { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
     );
     const currentMs = (frame / fps) * 1000;
-    const speaking = timing.words.some(
-      (w) => currentMs >= w.startMs - 80 && currentMs <= w.endMs + 140
-    );
-    const ducked = speaking ? bgmVolume * 0.56 : bgmVolume;
+    let speakLevel = 0;
+    for (const w of timing.words) {
+      const aStart = w.startMs - 140;
+      const aEnd = w.endMs + 180;
+      if (currentMs >= aStart - 180 && currentMs <= aEnd + 320) {
+        const attack = Math.max(0, Math.min(1, (currentMs - (aStart - 180)) / 180));
+        const release = Math.max(0, Math.min(1, ((aEnd + 320) - currentMs) / 320));
+        const s = attack * attack * (3 - 2 * attack) * (release * release * (3 - 2 * release));
+        if (s > speakLevel) speakLevel = s;
+      }
+    }
+    const ducked = bgmVolume * (1 - 0.42 * speakLevel);
     return ducked * fadeIn * fadeOut;
   };
 
@@ -125,7 +133,7 @@ export const AudioMix = ({
           src={
             typeof bgm === "string" && bgm.trim().length > 0
               ? staticFile(bgm)
-              : staticFile("assets/bgm/editorial-pulse.wav")
+              : staticFile("assets/bgm/stem-curiosity.wav")
           }
           volume={(frame) => envelopeAt(frame)}
         />

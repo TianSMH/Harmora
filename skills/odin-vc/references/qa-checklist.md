@@ -1,16 +1,15 @@
-# OdinVC v3 Cinema Visual & Motion QA Checklist
+# OdinVC v4 Visual & Audio QA Checklist
 
-Inspect **every JPEG** in `./odin-vc-output/<slug>/qa-frames/` (`early`, `late`, `outro`, and every 2×2 `bridge-*.jpg` transition filmstrip) against all 9 criteria before rendering the final MP4.
+Inspect the **contact sheets** (`sheet-scenes-*.jpg` and `sheet-bridges.jpg`) in `./odin-vc-output/<slug>/qa-frames/` first (plus individual stills only when zooming in on a spotted issue):
 
-1. **Zero PowerPoint Look**: No slide headers (`01 / 06`), no static boxed cards, no bullet lists, and no "left text / right box" splits. Every frame reads as an illustrated cinema scene.
-2. **Real Motion Progression (`early` vs `late`)**: Comparing each scene's `early` (`25%`) and `late` (`72%`) stills MUST show clear visual storytelling evolution—never a frozen frame.
-3. **2×2 Transition Filmstrip Continuity (`bridge-*.jpg`)**: Inspect all 4 quadrants (`-6f`, `0f`, `+6f`, `+12f`) of every `bridge` filmstrip:
-   - Zero dead/blank frames.
-   - Zero cut-off terrain seams on horizontal pans.
-   - Zero duplicate handoff objects (only ONE traveling envelope/token across a bridge).
-4. **Dynamic Staging (No Empty Half-Screen)**: Early frames center solo hero objects or fill the stage purposefully rather than leaving half the canvas empty waiting for late beats.
-5. **5-Layer Vector Craft & Personality**: Multi-tone shading, rim highlights, contact shadows, glows, and expressive micro-details (eye tracking, trailing sparks, anticipation).
-6. **Diegetic Callouts & Clean Typography**: Punctuated lower-third captions (`y = 936..1044`) with crisp gold active-word highlights; any diegetic callout word (`1–2` words) sits cleanly clear of collisions and captions.
-7. **Caption Zone Separation**: Hero art stays cleanly clear of the lower-third caption pill.
-8. **Alive Ending (`99-outro-end.jpg`)**: Shows the full illuminated synthesis state, never faded out to blank.
-9. **Fast Render Hygiene**: No `backdropFilter` or `<feGaussianBlur>` on animated layers.
+1. **Zero PowerPoint Look**: No `01 / 06` slide headers, static boxed cards, or bullet lists.
+2. **Real Motion Progression (`early` -> `mid` -> `late` rows)**: Each row on `sheet-scenes-*.jpg` must show clear visual progression — never a frozen pose.
+3. **Transition Continuity (`sheet-bridges.jpg`)**:
+   - Zero dead/blank quadrants (`-6f`, `0f`, `+6f`, `+12f`).
+   - Zero duplicate handoff actors or intersecting dome/terrain seams.
+4. **Clean Characters & Lighting**: No overlapping eyes/props, no whiteout bloom spikes (`ACES` washout), balanced rim light separating foreground heroes from dark or colorful caverns/domes.
+5. **Transparent Outlined Captions**: Floating lower-third captions (`y = 936..1044`) with zero black background boxes, gold active-word underline, and zero em-dashes (`—`/`–`) — commas/periods only.
+6. **Outro Frame (`99-outro-end.jpg`)**: Ends on a warm, illuminated synthesis state, never blank or clipped.
+7. **Audio Cleanliness (Before Delivering Final MP4)**:
+   - Run `ffprobe` (H.264 + stereo AAC 48kHz) and `ffmpeg -af volumedetect` (`max_volume <= -0.5 dB`).
+   - Audit transition SFX & `narration.mp3` pacing for zero low-frequency buzz and clear, lively delivery.

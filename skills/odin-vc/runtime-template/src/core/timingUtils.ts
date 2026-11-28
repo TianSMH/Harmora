@@ -41,3 +41,39 @@ export function scaleTiming(
     scenes,
   };
 }
+
+/** Return 30fps-normalized start/duration/end bounds for a scene index. */
+export function sceneBounds30(
+  timing: TimingData,
+  idx: number
+): { start30: number; dur30: number; end30: number } {
+  const s = timing.scenes[idx];
+  if (!s) {
+    const start30 = idx * 240;
+    return { start30, dur30: 240, end30: start30 + 240 };
+  }
+  const start30 = Math.round((s.startMs / 1000) * 30);
+  const end30 = Math.round((s.endMs / 1000) * 30);
+  const dur30 = Math.max(30, end30 - start30);
+  return { start30, dur30, end30: start30 + dur30 };
+}
+
+/** Return 30fps-normalized scene-local frame for a word matching pattern (in `scene.words`). */
+export function wordFrame30(
+  timing: TimingData,
+  sceneIndex: number,
+  pattern: string | RegExp,
+  fallbackLocal30 = 15
+): number {
+  const scene = timing.scenes[sceneIndex];
+  if (!scene || !scene.words || scene.words.length === 0) return fallbackLocal30;
+  const regex =
+    typeof pattern === "string"
+      ? new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+      : pattern;
+  const hit = scene.words.find((w) => regex.test(w.text));
+  if (!hit) return fallbackLocal30;
+  const sceneStart30 = Math.round((scene.startMs / 1000) * 30);
+  const hit30 = Math.round((hit.startMs / 1000) * 30);
+  return Math.max(0, hit30 - sceneStart30);
+}

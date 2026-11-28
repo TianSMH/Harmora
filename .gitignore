@@ -3,6 +3,9 @@ dist/
 .cache/
 .remotion/
 odin-vc-output/
+skills/odin-vc/assets/
+.tts-cache/
+qa-frames/
 *.log
 .DS_Store
 Thumbs.db

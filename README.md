@@ -1,21 +1,24 @@
 # OdinVC
 
-**Turn any topic, local file, or URL into a ~60-second Kurzgesagt-inspired animated explainer motion film—with shared continuous worlds, SVG shape morphing, directional velocity blur, punctuated captions, DSP foley, and mood-synced music stems.**
+**Turn any topic, local file, or URL into a ~60-second animated explainer film—powered by Remotion, Three.js, SVG Cinema & Storybook engines, per-scene Edge TTS prosody, transparent captions, and auto-generated buzz-free DSP foley.**
 
-OdinVC is a portable, open-source AI agent skill (`skills/odin-vc/SKILL.md`) built on **100% TypeScript / Node.js 20+** and **Remotion**. Works out of the box with **zero paid API keys** (via `@andresaya/edge-tts`), with optional ElevenLabs, OpenAI TTS, and Gemini TTS upgrades.
+OdinVC is a portable, open-source AI agent skill ([skills/odin-vc/SKILL.md](skills/odin-vc/SKILL.md)) built on **100% TypeScript / Node.js 20+** that works out of the box with **zero paid API keys**.
 
-*(Previous releases `v1` Editorial Swiss and `v2` Cinema Motion are preserved in git tags `v1` and `v2`.)*
+*(Previous milestones are tagged `v1`, `v2`, `v3`, and `v4` in git.)*
 
 ---
 
-## Key Features (v3)
+## Key Features (v4)
 
-- **Shared-World Cinema Engine (`@odin/core`)**: Full-bleed `1920×1080` (16:9) or `1080×1920` (9:16) atmospheric worlds (`<CinemaCanvas>`) with morphing moods, `<SubtleGrain>`, `<CameraRig>` + `<ParallaxLayer>`, `morphPolygons()` SVG shape morphing, `<VelocityBlur>`, and `<DiegeticCallout>`.
-- **Punctuated Audio-First Sync**: Per-scene cached TTS (`+4%` brisk pacing, automatic punctuation restoration onto native word boundaries) -> `-16 LUFS` normalized `narration.mp3` + frame-locked `timing.json`.
-- **DSP Foley & Mood-Synced Music Stems**: 10 bundled procedural CC0 foley SFX (`lock-clunk`, `shatter`, `paper-snap`, `riser-whoosh`, `pop`, `impact`, `whoosh`, `click`, `tick`, `chime`) and 3 harmonically matched stems (*curiosity*, *alert*, *uplift*) that crossfade automatically with scene moods.
-- **Web Media Ingestion (`media`)**: Fetch real photos, video clips, and Wikipedia commentary (`odin-vc.mjs media` — zero API keys via Wikimedia Commons & Wikipedia, optional `PEXELS_API_KEY`) and weave them into cinema scenes with `<WebImage>`, `<WebClip>`, and `<CommentaryCard>`.
-- **Parallel-Safe Runtime Slots**: Per-project isolated slots (`src/slots/<slug>/`, `public/slots/<slug>/`, `.bundle-cache/<slug>/`) so multiple agents can run `media`, `tts`, `qa`, and `render` concurrently without collisions.
-- **Fast Parallel QA & Cached Rendering**: Reuses a single Chromium instance + parallel batched JPEGs + FFmpeg `2×2` transition filmstrips (`qa.ts`), caches the webpack bundle between `qa` and `render`, supports hardware-accelerated H.264 with automatic software fallback, plus `--draft`, `--fps 60`, and `--format 9:16`.
+- **Three Modular Visual Engines (`@odin/core`)**:
+  - **3D Pixar Flythrough (`Cinema3DStage` & `Cinema3D`)**: Continuous Catmull-Rom Three.js flythroughs with `EffectComposer` + `UnrealBloomPass` + `ACESFilmicToneMapping`, zero-NaN backlit Fresnel cell shaders, and expressive blinking 3D `createPixarFace` rigs.
+  - **2D Storybook Cel (`StorybookEngine`)**: Lineless hard-edge cel shading (`StorybookCanvas`, `CelSphere`, `CartoonFace`, `StarburstFlare`, `VascularWebLayer`, `PerspectiveTunnel`, `FluidWaveWipe`) with zero UI chrome.
+  - **2D Cinema Vector (`CinemaCanvas`)**: Full-bleed `1920×1080` (16:9) or `1080×1920` (9:16) parallax worlds, `morphPolygons()`, `<VelocityBlur>`, and `<DiegeticCallout>`.
+- **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) supporting per-scene `"rate"` and `"pitch"` overrides in `script.json`, automatic punctuation restoration, trailing silence trimming, and compact `timing-summary.txt` output.
+- **Auto-Generated Buzz-Free Audio Engine (`sfx`)**: `setup` automatically synthesizes **26 phase-integrated DSP foley WAVs** (general, cosmic, and biological/fluid foley) + **3 mood-synced stems** (*curiosity*, *alert*, *uplift*) directly into the runtime cache — keeping the repository lean without committed binary WAV bloat.
+- **Token-Efficient Contact-Sheet QA (`qa`)**: Runs strict `tsc`, audio/timing/dash checks, renders parallel keyframe stills + `2×2` transition bridge strips, and stitches `sheet-scenes-*.jpg` + `sheet-bridges.jpg` contact sheets into `qa-report.json`.
+- **Web Media Ingestion (`media`)**: Pull Wikimedia Commons images, video clips, and Wikipedia commentary (`odin-vc.mjs media`) with `<WebImage>`, `<WebClip>`, and `<CommentaryCard>`.
+- **Parallel-Safe Runtime Slots**: Isolated `src/slots/<slug>/`, `public/slots/<slug>/`, and `.bundle-cache/<slug>/` let multiple swarm agents build and render concurrently.
 
 ---
 
@@ -29,16 +32,15 @@ OdinVC is a portable, open-source AI agent skill (`skills/odin-vc/SKILL.md`) bui
 ## Quickstart
 
 ```bash
-# Install skill
-npx skills add <owner>/odin-vc
-
-# First-time cached Remotion + Chromium setup
+# First-time cached Remotion + Chromium + 26 SFX / 3 BGM stems setup
 node skills/odin-vc/scripts/odin-vc.mjs setup
 ```
 
 CLI commands:
 ```bash
+node skills/odin-vc/scripts/odin-vc.mjs sfx                               # Regenerate SFX/BGM into cache
 node skills/odin-vc/scripts/odin-vc.mjs tts    --project "./odin-vc-output/<slug>"
+node skills/odin-vc/scripts/odin-vc.mjs media  --project "./odin-vc-output/<slug>" --type image --id "hero" --query "..."
 node skills/odin-vc/scripts/odin-vc.mjs qa     --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60]
 node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60] [--draft]
 ```

@@ -163,6 +163,7 @@ export function syncActiveProject(
   const assetPrefix = `slots/${slot}`;
   const slotSrcDir = path.join(runtimeDir, "src", "slots", slot);
   const slotPublicDir = path.join(runtimeDir, "public", "slots", slot);
+  fs.rmSync(slotSrcDir, { recursive: true, force: true });
   fs.mkdirSync(slotSrcDir, { recursive: true });
   fs.mkdirSync(slotPublicDir, { recursive: true });
 
@@ -172,7 +173,18 @@ export function syncActiveProject(
     assetPrefix,
   };
 
-  fs.copyFileSync(videoSrc, path.join(slotSrcDir, "Video.tsx"));
+  for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
+    if (
+      entry.isFile() &&
+      (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
+      !/^generate-.*\.ts$/i.test(entry.name)
+    ) {
+      fs.copyFileSync(
+        path.join(projectDir, entry.name),
+        path.join(slotSrcDir, entry.name)
+      );
+    }
+  }
   fs.writeFileSync(path.join(slotSrcDir, "timing.json"), JSON.stringify(syncedTiming, null, 2));
 
   const rootTsx = `import { Composition } from "remotion";
