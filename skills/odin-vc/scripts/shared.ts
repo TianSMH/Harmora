@@ -155,7 +155,10 @@ export function syncActiveProject(
   if (!fs.existsSync(timingSrc)) {
     throw new Error(`Missing timing.json in ${projectDir}`);
   }
-  if (!fs.existsSync(narrationSrc)) {
+
+  const rawTiming = JSON.parse(fs.readFileSync(timingSrc, "utf8")) as TimingData;
+  const isSilent = rawTiming.provider === "silent";
+  if (!isSilent && !fs.existsSync(narrationSrc)) {
     throw new Error(`Missing narration.mp3 in ${projectDir}`);
   }
 
@@ -167,7 +170,6 @@ export function syncActiveProject(
   fs.mkdirSync(slotSrcDir, { recursive: true });
   fs.mkdirSync(slotPublicDir, { recursive: true });
 
-  const rawTiming = JSON.parse(fs.readFileSync(timingSrc, "utf8")) as TimingData;
   const syncedTiming: TimingData = {
     ...rawTiming,
     assetPrefix,
@@ -238,7 +240,12 @@ registerRoot(RemotionRoot);
   };
   fs.writeFileSync(tsconfigPath, JSON.stringify(slotTsconfig, null, 2));
 
-  fs.copyFileSync(narrationSrc, path.join(slotPublicDir, "narration.mp3"));
+  const destNarration = path.join(slotPublicDir, "narration.mp3");
+  if (fs.existsSync(narrationSrc)) {
+    fs.copyFileSync(narrationSrc, destNarration);
+  } else if (fs.existsSync(destNarration)) {
+    fs.unlinkSync(destNarration);
+  }
 
   const destBgm = path.join(slotPublicDir, "bgm.mp3");
   if (fs.existsSync(bgmSrc)) {

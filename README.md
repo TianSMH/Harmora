@@ -8,9 +8,25 @@ OdinVC is a portable, open-source AI agent skill ([skills/odin-vc/SKILL.md](skil
 
 ---
 
-## Key Features (v4)
+## Saved Style Commands (`/odin-vc-<style>` & `@style`)
 
-- **Three Modular Visual Engines (`@odin/core`)**:
+All visual styles live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)) and can be invoked directly as slash commands or via `/odin-vc @<style>`:
+
+| Style | Slash Command | `@Tag` | Engine & Default Spec |
+| :--- | :--- | :--- | :--- |
+| **Pixel 3D Mechanical** | `/odin-vc-pixel3d` | `@pixel3d` | `Pixel3DStage` · `1080×1920 @ 60fps` · `30s` silent-first `120 BPM`, `270×480` 4× pixel pass, 4-band toon, X-ray HUD |
+| **2D Cinema Vector** | `/odin-vc-vector` | `@vector` | `CinemaCanvas` · `1920×1080 @ 30fps` · ~60s narrated Kurzgesagt-inspired vector worlds |
+| **2D Storybook Cel** | `/odin-vc-storybook` | `@storybook` | `StorybookCanvas` · `1920×1080 @ 30fps` · ~60s lineless cel-shaded characters |
+| **3D Pixar Flythrough** | `/odin-vc-pixar3d` | `@pixar3d` | `Cinema3DStage` · `1920×1080 @ 30fps` · ~60s volumetric Three.js flythrough with ACES bloom |
+
+*(To study a new viral reference video and save it permanently as `/odin-vc-<name>`, use Stage 0 `skills/watch` + `skills/rea-video` and follow [reference-blueprint.md](skills/odin-vc/references/reference-blueprint.md).)*
+
+---
+
+## Key Features (v4.5)
+
+- **Four Modular Visual Engines (`@odin/core`)**:
+  - **Pixel 3D Mechanical (`Pixel3DStage` & `Pixel3D`)**: `270×480` `RenderPixelatedPass(4)` upscaled `4× NearestFilter`, 4-band `MeshToonMaterial`, `createGhostShell` X-ray wireframes, crisp 2D telemetry HUD & 3D-projected elbow callouts, plus native zero-voiceover (`provider: "silent"`) support.
   - **3D Pixar Flythrough (`Cinema3DStage` & `Cinema3D`)**: Continuous Catmull-Rom Three.js flythroughs with `EffectComposer` + `UnrealBloomPass` + `ACESFilmicToneMapping`, zero-NaN backlit Fresnel cell shaders, and expressive blinking 3D `createPixarFace` rigs.
   - **2D Storybook Cel (`StorybookEngine`)**: Lineless hard-edge cel shading (`StorybookCanvas`, `CelSphere`, `CartoonFace`, `StarburstFlare`, `VascularWebLayer`, `PerspectiveTunnel`, `FluidWaveWipe`) with zero UI chrome.
   - **2D Cinema Vector (`CinemaCanvas`)**: Full-bleed `1920×1080` (16:9) or `1080×1920` (9:16) parallax worlds, `morphPolygons()`, `<VelocityBlur>`, and `<DiegeticCallout>`.

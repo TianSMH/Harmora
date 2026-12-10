@@ -1116,89 +1116,152 @@ function seededRandLocal(seed: number): () => number {
   return seededRandom(seed);
 }
 
-// 112.5 BPM -> 1 bar = 2.133333s -> 30 bars = 64.000s (seamless loop)
-function genMoodStem(mode: "curiosity" | "alert" | "uplift"): Float32Array {
+function writeStereoWav(filePath: string, left: Float32Array, right: Float32Array): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const numSamples = left.length;
+  const dataBytes = numSamples * 4;
+  const buffer = Buffer.alloc(44 + dataBytes);
+
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + dataBytes, 4);
+  buffer.write("WAVE", 8);
+  buffer.write("fmt ", 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(2, 22);
+  buffer.writeUInt32LE(SAMPLE_RATE, 24);
+  buffer.writeUInt32LE(SAMPLE_RATE * 4, 28);
+  buffer.writeUInt16LE(4, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(dataBytes, 40);
+
+  for (let i = 0; i < numSamples; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]));
+    const r = Math.max(-1, Math.min(1, right[i]));
+    buffer.writeInt16LE(Math.round(l * 32767), 44 + i * 4);
+    buffer.writeInt16LE(Math.round(r * 32767), 46 + i * 4);
+  }
+
+  fs.writeFileSync(filePath, buffer);
+}
+
+/** Decorrelated Schroeder stereo room widening (turns mono hits into wide spatial stereo). */
+function stereoizeSignal(input: Float32Array, wet = 0.28, decay = 0.62): [Float32Array, Float32Array] {
+  const n = input.length;
+  const outL = new Float32Array(n);
+  const outR = new Float32Array(n);
+  const dL = [Math.floor(SAMPLE_RATE * 0.017), Math.floor(SAMPLE_RATE * 0.029), Math.floor(SAMPLE_RATE * 0.043)];
+  const dR = [Math.floor(SAMPLE_RATE * 0.021), Math.floor(SAMPLE_RATE * 0.035), Math.floor(SAMPLE_RATE * 0.049)];
+  const g = 0.34 * decay;
+  for (let i = 0; i < n; i++) {
+    const x = input[i];
+    let tL = 0, tR = 0;
+    for (let k = 0; k < 3; k++) {
+      if (i >= dL[k]) tL += outL[i - dL[k]] * g;
+      if (i >= dR[k]) tR += outR[i - dR[k]] * g;
+    }
+    const rShift = i >= 14 ? input[i - 14] : x;
+    outL[i] = Math.max(-0.96, Math.min(0.96, x * (1 - wet) + (x * 0.35 + tL + tR * 0.14) * wet));
+    outR[i] = Math.max(-0.96, Math.min(0.96, rShift * (1 - wet) + (rShift * 0.35 + tR + tL * 0.14) * wet));
+  }
+  return [outL, outR];
+}
+
+// 112.5 BPM -> 1 bar = 2.133333s -> 30 bars = 64.000s (seamless stereo rhythmic loop)
+function genMoodStemStereo(mode: "curiosity" | "alert" | "uplift"): [Float32Array, Float32Array] {
   const totalSec = 64.0;
   const len = Math.floor(SAMPLE_RATE * totalSec);
-  const raw = new Float32Array(len);
+  const left = new Float32Array(len);
+  const right = new Float32Array(len);
+  const rand = seededRandom(mode === "alert" ? 4111 : mode === "uplift" ? 5111 : 3111);
 
   const barSec = totalSec / 30; // 2.13333s (4 beats @ 112.5 BPM)
   const beatSec = barSec / 4;   // 0.53333s
+  const sixteenth = beatSec / 4;
 
   const chordsByMode = {
-    // Warm editorial Cmaj9 -> Am9 -> Fmaj9 -> G6
     curiosity: [
       [130.81, 196.0, 246.94, 293.66],
       [110.0, 164.81, 246.94, 261.63],
       [87.31, 174.61, 220.0, 261.63],
       [98.0, 196.0, 246.94, 293.66],
     ],
-    // Tense Cm -> Ab -> Fm -> Gsus4
     alert: [
-      [65.41, 130.81, 155.56, 196.0],
-      [103.83, 155.56, 196.0, 207.65],
-      [87.31, 130.81, 174.61, 207.65],
-      [98.0, 130.81, 174.61, 196.0],
+      [73.42, 146.83, 174.61, 220.0],
+      [58.27, 116.54, 174.61, 220.0],
+      [65.41, 130.81, 196.0, 246.94],
+      [55.0, 110.0, 164.81, 207.65],
     ],
-    // Uplifting bright Cmaj9 -> G/B -> Am9 -> Fmaj9
     uplift: [
-      [130.81, 261.63, 329.63, 392.0],
-      [123.47, 246.94, 293.66, 392.0],
-      [110.0, 220.0, 261.63, 329.63],
-      [87.31, 174.61, 261.63, 329.63],
+      [146.83, 220.0, 293.66, 369.99],
+      [110.0, 220.0, 277.18, 329.63],
+      [123.47, 246.94, 293.66, 369.99],
+      [98.0, 196.0, 293.66, 369.99],
     ],
   };
 
   const chords = chordsByMode[mode];
+  let kickPh = 0;
 
   for (let i = 0; i < len; i++) {
     const t = i / SAMPLE_RATE;
     const barIdx = Math.floor(t / barSec) % 4;
     const barLocal = t % barSec;
     const chord = chords[barIdx];
+    const barEnv = Math.min(1, barLocal / 0.08) * Math.min(1, (barSec - barLocal) / 0.08);
 
-    const barEnv =
-      Math.min(1, barLocal / 0.12) * Math.min(1, (barSec - barLocal) / 0.12);
-
+    const beatIdx = Math.floor(barLocal / beatSec);
     const beatLocal = t % beatSec;
     const eighthLocal = t % (beatSec * 0.5);
+    const step16 = Math.floor(barLocal / sixteenth);
+    const local16 = t % sixteenth;
 
-    let pad = 0;
+    // Warm stereo chorus pad with rich 2nd & 3rd harmonics
+    let padL = 0, padR = 0;
     for (let c = 0; c < chord.length; c++) {
       const f = chord[c];
-      const detune = Math.sin(2 * Math.PI * (f * 1.003) * t);
-      const base = Math.sin(2 * Math.PI * f * t);
-      pad += (base * 0.65 + detune * 0.35) * (c === 0 ? 0.36 : 0.18);
+      const w = c === 0 ? 0.34 : 0.16;
+      const vL = Math.sin(2 * Math.PI * (f * 0.9985) * t) + 0.22 * Math.sin(4 * Math.PI * f * t);
+      const vR = Math.sin(2 * Math.PI * (f * 1.0015) * t + 0.7) + 0.22 * Math.sin(4 * Math.PI * f * t + 0.4);
+      padL += vL * w;
+      padR += vR * w;
     }
 
-    let accent = 0;
-    if (mode === "curiosity") {
-      const pulse = 0.72 + 0.28 * Math.exp(-beatLocal * 5.2);
-      const pluckIdx = Math.floor((t % barSec) / (beatSec * 0.5)) % 2;
-      const pluckF = chord[2 + pluckIdx] * 2;
-      const pEnv = Math.exp(-eighthLocal * 7.5) * (1 - Math.exp(-eighthLocal * 220));
-      accent = Math.sin(2 * Math.PI * pluckF * t) * pEnv * 0.11;
-      pad *= pulse;
-    } else if (mode === "alert") {
-      // Rhythmic sub-bass pulse on eighth notes
-      const bassPulse = Math.exp(-eighthLocal * 8.5) * (1 - Math.exp(-eighthLocal * 240));
-      accent = Math.sin(2 * Math.PI * chord[0] * t) * bassPulse * 0.26;
-      pad *= 0.68;
-    } else {
-      // Bright uplifting 16th/8th arpeggio
-      const step = Math.floor((t % barSec) / (beatSec * 0.5)) % chord.length;
-      const arpF = chord[step] * 2;
-      const arpEnv = Math.exp(-eighthLocal * 8.0) * (1 - Math.exp(-eighthLocal * 260));
-      accent = (Math.sin(2 * Math.PI * arpF * t) + Math.sin(2 * Math.PI * arpF * 2 * t) * 0.25) * arpEnv * 0.14;
-      pad *= 0.8 + 0.2 * Math.exp(-beatLocal * 5.0);
+    // Punchy rhythmic percussion (taiko/kick + crisp shaker/rim)
+    const kickHit = mode === "alert" ? (beatIdx === 0 || beatIdx === 2 || step16 === 14) : (beatIdx === 0 || beatIdx === 2);
+    let drum = 0;
+    if (kickHit) {
+      const kt = step16 === 14 ? local16 : beatLocal;
+      const kf = 48 + 92 * Math.exp(-kt * 28);
+      kickPh = kt < 0.0001 ? 0 : kickPh + (2 * Math.PI * kf) / SAMPLE_RATE;
+      drum += Math.sin(kickPh) * Math.exp(-kt * 11) * (mode === "alert" ? 0.34 : 0.22);
     }
+    // Crisp offbeat shaker / percussion pulse
+    const shaker = rand() * Math.exp(-eighthLocal * 38) * (mode === "alert" ? 0.09 : 0.055);
 
-    const loopFadeIn = Math.min(1, t / 0.05);
-    const loopFadeOut = Math.min(1, (totalSec - t) / 0.05);
-    raw[i] = (pad * barEnv * 0.34 + accent) * loopFadeIn * loopFadeOut;
+    // Stereo panned pizzicato / arpeggio plucks
+    const arpIdx = step16 % chord.length;
+    const arpF = chord[arpIdx] * (mode === "uplift" ? 2 : mode === "curiosity" ? 2 : 1);
+    const pluckEnv = Math.exp(-eighthLocal * (mode === "alert" ? 12 : 9.5)) * (1 - Math.exp(-eighthLocal * 320));
+    const pluck =
+      (Math.sin(2 * Math.PI * arpF * t) * 0.72 +
+        Math.sin(2 * Math.PI * arpF * 2 * t) * 0.28 +
+        Math.sin(2 * Math.PI * arpF * 3 * t) * 0.11) *
+      pluckEnv *
+      (mode === "alert" ? 0.24 : 0.18);
+    const pan = (arpIdx % 2 === 0 ? -0.45 : 0.45);
+    const pL = Math.cos(((pan + 1) * Math.PI) / 4);
+    const pR = Math.sin(((pan + 1) * Math.PI) / 4);
+
+    const loopFade = Math.min(1, t / 0.05) * Math.min(1, (totalSec - t) / 0.05);
+    const sidechain = 1 - 0.24 * Math.exp(-beatLocal * 9);
+    left[i] = softClip((padL * barEnv * 0.32 * sidechain + drum + shaker * 0.8 + pluck * pL) * loopFade, 1.25) * 0.78;
+    right[i] = softClip((padR * barEnv * 0.32 * sidechain + drum + shaker * 1.15 + pluck * pR) * loopFade, 1.25) * 0.78;
   }
 
-  return biquadFilter(raw, "lowpass", mode === "alert" ? 1100 : 3200, 0.707);
+  const lpCut = mode === "alert" ? 2800 : 4800;
+  return [biquadFilter(left, "lowpass", lpCut, 0.707), biquadFilter(right, "lowpass", lpCut, 0.707)];
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1209,36 +1272,41 @@ const assetsDir =
     ? path.resolve(process.argv[outFlagIdx + 1])
     : path.resolve(__dirname, "..", "assets");
 
-writeMonoWav(path.join(assetsDir, "sfx", "tick.wav"), genTick());
-writeMonoWav(path.join(assetsDir, "sfx", "click.wav"), genClick());
-writeMonoWav(path.join(assetsDir, "sfx", "whoosh.wav"), genWhoosh());
-writeMonoWav(path.join(assetsDir, "sfx", "chime.wav"), genChime());
-writeMonoWav(path.join(assetsDir, "sfx", "pop.wav"), genPop());
-writeMonoWav(path.join(assetsDir, "sfx", "impact.wav"), genImpact());
-writeMonoWav(path.join(assetsDir, "sfx", "lock-clunk.wav"), genLockClunk());
-writeMonoWav(path.join(assetsDir, "sfx", "shatter.wav"), genShatter());
-writeMonoWav(path.join(assetsDir, "sfx", "paper-snap.wav"), genPaperSnap());
-writeMonoWav(path.join(assetsDir, "sfx", "riser-whoosh.wav"), genRiserWhoosh());
-writeMonoWav(path.join(assetsDir, "sfx", "sub-boom.wav"), genSubBoom());
-writeMonoWav(path.join(assetsDir, "sfx", "supernova-blast.wav"), genSupernovaBlast());
-writeMonoWav(path.join(assetsDir, "sfx", "gravity-warp.wav"), genGravityWarp());
-writeMonoWav(path.join(assetsDir, "sfx", "cosmic-riser.wav"), genCosmicRiser());
-writeMonoWav(path.join(assetsDir, "sfx", "plasma-whoosh.wav"), genPlasmaWhoosh());
-writeMonoWav(path.join(assetsDir, "sfx", "fluid-swoosh.wav"), genFluidSwoosh());
-writeMonoWav(path.join(assetsDir, "sfx", "membrane-plunge.wav"), genMembranePlunge());
-writeMonoWav(path.join(assetsDir, "sfx", "receptor-lock.wav"), genReceptorLock());
-writeMonoWav(path.join(assetsDir, "sfx", "rna-inject.wav"), genRnaInject());
-writeMonoWav(path.join(assetsDir, "sfx", "cell-burst.wav"), genCellBurst());
-writeMonoWav(path.join(assetsDir, "sfx", "macrophage-gulp.wav"), genMacrophageGulp());
-writeMonoWav(path.join(assetsDir, "sfx", "cytokine-sonar.wav"), genCytokineSonar());
-writeMonoWav(path.join(assetsDir, "sfx", "arterial-rush.wav"), genArterialRush());
-writeMonoWav(path.join(assetsDir, "sfx", "tcell-ignite.wav"), genTCellIgnite());
-writeMonoWav(path.join(assetsDir, "sfx", "antibody-volley.wav"), genAntibodyVolley());
-writeMonoWav(path.join(assetsDir, "sfx", "dawn-shimmer.wav"), genDawnShimmer());
+const writeWide = (name: string, mono: Float32Array, wet = 0.28) => {
+  const [l, r] = stereoizeSignal(mono, wet);
+  writeStereoWav(path.join(assetsDir, "sfx", `${name}.wav`), l, r);
+};
 
-const curiosity = genMoodStem("curiosity");
-writeMonoWav(path.join(assetsDir, "bgm", "stem-curiosity.wav"), curiosity);
-writeMonoWav(path.join(assetsDir, "bgm", "stem-alert.wav"), genMoodStem("alert"));
-writeMonoWav(path.join(assetsDir, "bgm", "stem-uplift.wav"), genMoodStem("uplift"));
+writeWide("tick", genTick(), 0.16);
+writeWide("click", genClick(), 0.16);
+writeWide("whoosh", genWhoosh(), 0.34);
+writeWide("chime", genChime(), 0.38);
+writeWide("pop", genPop(), 0.18);
+writeWide("impact", genImpact(), 0.30);
+writeWide("lock-clunk", genLockClunk(), 0.30);
+writeWide("shatter", genShatter(), 0.36);
+writeWide("paper-snap", genPaperSnap(), 0.20);
+writeWide("riser-whoosh", genRiserWhoosh(), 0.36);
+writeWide("sub-boom", genSubBoom(), 0.26);
+writeWide("supernova-blast", genSupernovaBlast(), 0.38);
+writeWide("gravity-warp", genGravityWarp(), 0.34);
+writeWide("cosmic-riser", genCosmicRiser(), 0.38);
+writeWide("plasma-whoosh", genPlasmaWhoosh(), 0.36);
+writeWide("fluid-swoosh", genFluidSwoosh(), 0.32);
+writeWide("membrane-plunge", genMembranePlunge(), 0.28);
+writeWide("receptor-lock", genReceptorLock(), 0.26);
+writeWide("rna-inject", genRnaInject(), 0.28);
+writeWide("cell-burst", genCellBurst(), 0.34);
+writeWide("macrophage-gulp", genMacrophageGulp(), 0.30);
+writeWide("cytokine-sonar", genCytokineSonar(), 0.38);
+writeWide("arterial-rush", genArterialRush(), 0.34);
+writeWide("tcell-ignite", genTCellIgnite(), 0.34);
+writeWide("antibody-volley", genAntibodyVolley(), 0.34);
+writeWide("dawn-shimmer", genDawnShimmer(), 0.42);
 
-console.log("Generated v4 DSP foley (26 SFX) & 3 mood-synced BGM stems in", assetsDir);
+for (const mode of ["curiosity", "alert", "uplift"] as const) {
+  const [l, r] = genMoodStemStereo(mode);
+  writeStereoWav(path.join(assetsDir, "bgm", `stem-${mode}.wav`), l, r);
+}
+
+console.log("Generated v5 stereo DSP foley (26 SFX) & 3 rhythmic stereo BGM stems in", assetsDir);

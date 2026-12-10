@@ -108,20 +108,26 @@ async function main() {
   }
 
   // 2. Audio & timing sync check (against base timing.json)
-  const actualDurationMs = probeDurationMs(narrationPath);
+  const isSilent = rawTiming.provider === "silent";
+  const bgmPath = path.join(projectDir, "bgm.mp3");
+  const actualDurationMs = isSilent
+    ? fs.existsSync(bgmPath)
+      ? probeDurationMs(bgmPath)
+      : rawTiming.totalDurationMs
+    : probeDurationMs(narrationPath);
   const deltaMs = Math.abs(actualDurationMs - rawTiming.totalDurationMs);
   const issues: string[] = [];
   const warnings: string[] = [];
 
   if (deltaMs > 500) {
     issues.push(
-      `Audio duration mismatch: narration.mp3 is ${actualDurationMs}ms, timing.json totalDurationMs is ${rawTiming.totalDurationMs}ms (delta ${deltaMs}ms > 500ms).`
+      `Audio duration mismatch: ${isSilent ? "bgm.mp3" : "narration.mp3"} is ${actualDurationMs}ms, timing.json totalDurationMs is ${rawTiming.totalDurationMs}ms (delta ${deltaMs}ms > 500ms).`
     );
   }
 
-  if (rawTiming.words.length === 0) {
+  if (!isSilent && rawTiming.words.length === 0) {
     issues.push("timing.json contains 0 word tokens; captions will be empty.");
-  } else {
+  } else if (rawTiming.words.length > 0) {
     for (const w of rawTiming.words) {
       if (w.startMs < 0 || w.endMs <= w.startMs || w.endMs > actualDurationMs + 500) {
         issues.push(`Invalid word token timing for "${w.text}": [${w.startMs}, ${w.endMs}]`);
@@ -152,8 +158,9 @@ async function main() {
     );
   }
 
-  if (actualDurationMs < 35_000) {
-    warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s is shorter than 35s.`);
+  const minDurMs = isSilent ? 20_000 : 35_000;
+  if (actualDurationMs < minDurMs) {
+    warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s is shorter than ${(minDurMs / 1000).toFixed(0)}s.`);
   } else if (actualDurationMs > 85_000) {
     warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s exceeds 85s.`);
   }

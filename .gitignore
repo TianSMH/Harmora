@@ -9,3 +9,7 @@ qa-frames/
 *.log
 .DS_Store
 Thumbs.db
+.venv/
+__pycache__/
+*.pyc
+odin-vc-refs/

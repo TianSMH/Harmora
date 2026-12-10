@@ -22,6 +22,7 @@ async function main() {
   const outFlag = getStringFlag(flags, "out");
   const crfFlag = getStringFlag(flags, "crf");
   const isDraft = hasFlag(flags, "draft");
+  const noHw = hasFlag(flags, "no-hw");
   const concFlag = getStringFlag(flags, "concurrency");
 
   const defaultConc = Math.max(4, Math.min(10, Math.round(os.cpus().length * 0.75)));
@@ -76,7 +77,7 @@ async function main() {
       scale,
       concurrency,
       hardwareAcceleration: useHardware ? "if-possible" : "disable",
-      chromiumOptions: useHardware ? { gl: "angle" } : undefined,
+      chromiumOptions: { gl: "angle" },
       outputLocation,
       inputProps: { timing },
       onProgress: ({ progress }) => {
@@ -89,13 +90,17 @@ async function main() {
     });
   };
 
-  try {
-    await runRender(true);
-  } catch (err) {
-    console.warn(
-      `[odin-vc:render] Hardware-accelerated pass failed (${err instanceof Error ? err.message : String(err)}); retrying with software fallback...`
-    );
+  if (noHw) {
     await runRender(false);
+  } else {
+    try {
+      await runRender(true);
+    } catch (err) {
+      console.warn(
+        `[odin-vc:render] Hardware-accelerated pass failed (${err instanceof Error ? err.message : String(err)}); retrying with software fallback...`
+      );
+      await runRender(false);
+    }
   }
 
   const renderMs = Date.now() - tRender;

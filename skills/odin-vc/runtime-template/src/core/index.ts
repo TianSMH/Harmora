@@ -14,3 +14,7 @@ export * from "./WebMedia";
 export * from "./StorybookEngine";
 export * from "./Cinema3D";
 export * from "./Cinema3DStage";
+export * from "./Pixel3D";
+export * from "./Pixel3DStage";
+export * from "./Story3D";
+export * from "./Story3DStage";

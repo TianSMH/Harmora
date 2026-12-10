@@ -37,7 +37,7 @@ export interface ActContext {
 }
 
 export interface ActModule {
-  init(scene: THREE.Scene, ctx: InitContext): void;
+  init(scene: THREE.Scene, ctx: InitContext): void | Promise<void>;
   update(ctx: ActContext): void;
   dispose(): void;
 }

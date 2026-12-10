@@ -67,6 +67,7 @@ export const AudioMix = ({
   const fadeOutFrames = Math.round(fps * 1.2);
   const crossfadeFrames = Math.round(fps * 0.8);
 
+  const hasNarration = timing.provider !== "silent" && narrationSrc !== "";
   const envelopeAt = (frame: number) => {
     const fadeIn = interpolate(frame, [0, fadeInFrames], [0, 1], {
       extrapolateLeft: "clamp",
@@ -80,17 +81,19 @@ export const AudioMix = ({
     );
     const currentMs = (frame / fps) * 1000;
     let speakLevel = 0;
-    for (const w of timing.words) {
-      const aStart = w.startMs - 140;
-      const aEnd = w.endMs + 180;
-      if (currentMs >= aStart - 180 && currentMs <= aEnd + 320) {
-        const attack = Math.max(0, Math.min(1, (currentMs - (aStart - 180)) / 180));
-        const release = Math.max(0, Math.min(1, ((aEnd + 320) - currentMs) / 320));
-        const s = attack * attack * (3 - 2 * attack) * (release * release * (3 - 2 * release));
-        if (s > speakLevel) speakLevel = s;
+    if (hasNarration && timing.words.length > 0) {
+      for (const w of timing.words) {
+        const aStart = w.startMs - 140;
+        const aEnd = w.endMs + 180;
+        if (currentMs >= aStart - 180 && currentMs <= aEnd + 320) {
+          const attack = Math.max(0, Math.min(1, (currentMs - (aStart - 180)) / 180));
+          const release = Math.max(0, Math.min(1, ((aEnd + 320) - currentMs) / 320));
+          const s = attack * attack * (3 - 2 * attack) * (release * release * (3 - 2 * release));
+          if (s > speakLevel) speakLevel = s;
+        }
       }
     }
-    const ducked = bgmVolume * (1 - 0.42 * speakLevel);
+    const ducked = bgmVolume * (1 - 0.52 * speakLevel);
     return ducked * fadeIn * fadeOut;
   };
 
@@ -98,7 +101,7 @@ export const AudioMix = ({
 
   return (
     <>
-      <Audio src={staticFile(resolvedNarrationSrc)} volume={1} />
+      {hasNarration ? <Audio src={staticFile(resolvedNarrationSrc)} volume={1} /> : null}
 
       {sfxCues.map((cue, idx) => (
         <Sequence
@@ -107,7 +110,11 @@ export const AudioMix = ({
           durationInFrames={sfxFrames}
         >
           <Audio
-            src={staticFile(`assets/sfx/${cue.sound}.wav`)}
+            src={
+              cue.sound.includes("/")
+                ? staticFile(cue.sound)
+                : staticFile(`assets/sfx/${cue.sound}.wav`)
+            }
             volume={cue.volume ?? 0.22}
           />
         </Sequence>
