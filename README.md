@@ -1,6 +1,6 @@
 # OdinVC
 
-**Generate or edit 30–60s trendy Reels, Shorts, and animated explainers — powered by Remotion, Three.js, native reference-video imitation, customizable 2D/2.5D motion graphics, frame-accurate footage editing, Edge TTS prosody, and auto-generated buzz-free DSP foley.**
+**Generate or edit 30–60s trendy Reels, Shorts, and animated explainers — powered by Remotion, Three.js, reference-video imitation, customizable 2D/2.5D motion graphics, frame-accurate footage editing, Edge TTS prosody, and auto-generated buzz-free DSP foley.**
 
 OdinVC is a portable AI agent skill suite ([skills/odin-vc/SKILL.md](skills/odin-vc/SKILL.md)) built on **100% TypeScript / Node.js 20+** that works out of the box with **zero paid API keys**.
 
@@ -15,7 +15,7 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 ### Specialist Skills (Imitation, Motion Graphics & Editing)
 | Skill | Slash Command | Purpose |
 | :--- | :--- | :--- |
-| **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, watch `ref.mp4` natively, extract Style DNA + cuts/beats, recreate the style, and graduate it into `/odin-vc-<style>` |
+| **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, inspect `ref.mp4` (native video playback on video-capable models, or FFmpeg-extracted keyframes on image-only models), extract Style DNA + cuts/beats, recreate the style, and graduate it into `/odin-vc-<style>` |
 | **Video Motion Graphics** | `/video-motion-graphics` | Customizable 2D/2.5D Remotion motion graphics: kinetic typography, trendy `9:16` Reel captions, animated UI cards, charts, callouts, masks, and graphic overlays |
 | **Video Editor** | `/video-editor` | Footage cutting (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX restraint, seamless loops, and `--master` loudnorm |
 
@@ -32,7 +32,7 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 
 ## Key Features (v4.6)
 
-- **Native Video-Watching Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a watch-ready `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps) so multimodal agents watch the video natively with frame-accurate timing.
+- **Reference-Video Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a clean `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps). Video-capable models (e.g., Gemini) can watch `ref.mp4` natively, while image-only models (e.g., Claude) inspect FFmpeg-extracted keyframe screenshots/contact sheets alongside the same telemetry.
 - **Generator + Video Editor on One Timeline**: Supports narration-driven (`tts`), music/beat-driven (`beatMap.json`), and footage-driven (`<OffthreadVideo>` clips in `media/`) workflows seamlessly.
 - **Five Modular Visual Engines (`@odin/core`)**: `CinemaCanvas`, `StorybookEngine`, `Cinema3DStage`, `Pixel3DStage`, and `Story3DStage`.
 - **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) with per-scene `"rate"`/`"pitch"` overrides, punctuation restoration, trailing silence trimming, and `timing-summary.txt`.
