@@ -13,8 +13,9 @@ Usage:
 
 Commands:
   setup     Install/sync the cached Remotion runtime, Chromium, & audio assets
-  ref       Ingest a reference video/URL (yt-dlp + FFmpeg cuts/beats) for native video watching
-  sfx       Regenerate all 26 DSP foley WAVs & 3 mood stems into runtime cache
+  voice     Manage personal local F5-TTS voice profiles (setup, add, list, default, test)
+  ref       Ingest a reference video/URL (yt-dlp + FFmpeg cuts/beats) for reference imitation
+  sfx       Build/sync offline real-foley vault, custom drop-in SFX, & BGM stems
   media     Fetch images, video clips, or commentary from the web
   tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
   qa        Run tsc, audio sync checks, and export keyframe JPEGs, bridge strips & contact sheets
@@ -53,11 +54,21 @@ if (command === "sfx") {
     forceSfx: true,
     skipBrowser: true,
   });
-  console.log(`[odin-vc] SFX & BGM stems regenerated: ${path.join(runtimeDir, "public", "assets")}`);
-  process.exit(0);
+  const tsxCli = path.join(runtimeDir, "node_modules", "tsx", "dist", "cli.mjs");
+  const vaultScript = path.join(runtimeDir, "scripts", "sfx-vault.ts");
+  const res = spawnSync(process.execPath, [tsxCli, vaultScript, ...rest], {
+    cwd: process.cwd(),
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      ODIN_VC_RUNTIME_DIR: runtimeDir,
+      ODIN_VC_SKILL_DIR: SKILL_DIR,
+    },
+  });
+  process.exit(res.status ?? 1);
 }
 
-const allowed = new Set(["ref", "media", "tts", "qa", "render"]);
+const allowed = new Set(["voice", "ref", "media", "tts", "qa", "render"]);
 if (!allowed.has(command)) {
   console.error(`[odin-vc] Unknown command: ${command}`);
   printUsage();
@@ -66,7 +77,7 @@ if (!allowed.has(command)) {
 
 const runtimeDir = ensureRuntime({
   cacheDir: parseFlagValue(rest, "--cache-dir"),
-  skipBrowser: command === "ref" || command === "tts" || command === "media",
+  skipBrowser: command === "voice" || command === "ref" || command === "tts" || command === "media",
   quiet: true,
 });
 

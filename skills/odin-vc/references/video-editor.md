@@ -58,11 +58,17 @@ Choose whichever backbone fits the project (you can also mix them):
 
 ---
 
-## 4. Sound Design, SFX Restraint & Mastering
+## 4. Sound Design, Offline Real-Foley Vault & Pro Mixing
 
-- **Sound is half the motion:** Pair physical visual moves (whip-pans, card pops, text snaps, impacts) with OdinVC's 26 DSP foley WAVs (`whoosh`, `pop`, `click`, `snap`, `impact`, `chime`, etc.) or project-local WAVs via `AudioMix` `sfxCues`.
+- **Prefer the 36-Sound Offline Real-Foley Vault (`vault/*`):** Built once from real studio CC0 recordings (Kenney Impact/Interface/UI + layered cinema acoustics, 48kHz stereo, zero leading dead silence, normalized to `-1.5 dBFS`) via `odin-vc.mjs sfx`. Drop any personal `.wav`/`.mp3` SFX into `odin-vc-sfx/` and re-run `odin-vc.mjs sfx` to expose them as `"custom/<name>"`.
+  - **Transitions:** `vault/whoosh-fast`, `vault/whoosh-deep`, `vault/whoosh-whip`, `vault/whoosh-air`, `vault/riser-tension`, `vault/riser-reverse`, `vault/tape-rewind`
+  - **Impacts:** `vault/impact-punch`, `vault/impact-cinematic`, `vault/impact-wood`, `vault/impact-metal`, `vault/impact-thud`, `vault/impact-slap`, `vault/drop-sub`
+  - **UI / Motion Graphics:** `vault/ui-click`, `vault/ui-toggle-on`, `vault/ui-toggle-off`, `vault/ui-pop`, `vault/ui-pop-bubble`, `vault/ui-confirm`, `vault/ui-error`, `vault/ui-glitch`, `vault/key-type`, `vault/camera-shutter`
+  - **Foley / Mechanical:** `vault/glass-shatter`, `vault/ceramic-crash`, `vault/paper-rip`, `vault/paper-flip`, `vault/water-splash`, `vault/comic-bonk`, `vault/bell-ding`, `vault/cash-register`, `vault/footstep-hard`, `vault/door-slam`, `vault/switch-heavy`, `vault/spark-zap`
+- **Use `sfxLayer` Pro Stacking Presets from `@odin/core`:** Spread multi-layer hits straight into `AudioMix` `sfxCues` — `sfxLayer.cinematicHit(f)`, `sfxLayer.whipCut(f)`, `sfxLayer.popReveal(f, vol, pitchStep)`, `sfxLayer.popCascade(f, count, step)`, `sfxLayer.toggle(f, on)`, `sfxLayer.riserIntoHit(hitF, leadF)`, `sfxLayer.crashFoley(f)`, `sfxLayer.rewind(f)`, and `sfxLayer.typingBurst(f, count)`.
+- **Pitch variation & voice-aware ducking:** Pass `playbackRate` (`0.94..1.12`) so repeated clicks/pops never sound robotic, and pass `duckDuringVoice` (`0.3..0.5`) on risers or ambient textures so they gently yield whenever your narrator speaks.
 - **Exercise restraint:** Never spam whooshes on every cut. On calm, dreamy, or minimalist editorial edits, let voice phrasing, natural room tone, and music carry the rhythm — reserve SFX strictly for physical transitions and key emphasis beats.
-- **Voice clarity & headroom:** `AudioMix` automatically ducks BGM under spoken words. Always check `render.ts`'s automatic post-render `ffprobe` + `volumedetect` verification (`max_volume <= -0.5 dB`, zero clipping).
+- **Voice clarity & headroom:** `AudioMix` automatically ducks BGM under spoken words (`bgmDuckAmount`, default `0.56`). Always check `render.ts`'s automatic post-render `ffprobe` + `volumedetect` verification (`max_volume <= -0.5 dB`, zero clipping).
 - **One-flag EBU R128 mastering:** Pass `--master` to `odin-vc.mjs render` when publishing to TikTok/IG/YouTube to run a clean `loudnorm=I=-14:TP=-1.0:LRA=11` audio mastering pass (stream-copying video with zero re-encode loss):
   ```powershell
   node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" --master

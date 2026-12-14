@@ -15,6 +15,13 @@ import {
   probeDurationMs,
   resolveProjectDir,
 } from "./shared";
+import {
+  ensureVoiceEnvInstalled,
+  loadVoiceProfile,
+  rateStringToSpeed,
+  resolveWorkerScript,
+  type VoiceProfile,
+} from "./voice";
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -535,7 +542,10 @@ function concatAndNormalizeScenes(
   }
 
   const concatChain = sceneFiles.map((_, i) => `[s${i}][p${i}]`).join("");
-  const filterComplex = `${filterInputs.join(";")};${concatChain}concat=n=${sceneFiles.length * 2}:v=0:a=1[raw];[raw]highpass=f=85,equalizer=f=3200:t=q:w=1.2:g=1.8,loudnorm=I=-16:TP=-1.5:LRA=9[out]`;
+  const filterComplex =
+    `${filterInputs.join(";")};` +
+    `${concatChain}concat=n=${sceneFiles.length * 2}:v=0:a=1[raw];` +
+    `[raw]highpass=f=80,equalizer=f=220:t=q:w=1.1:g=1.2,equalizer=f=3200:t=q:w=1.3:g=2.2,equalizer=f=6800:t=q:w=2.0:g=-1.5,acompressor=threshold=-20dB:ratio=2.6:attack=8:release=110:makeup=2,loudnorm=I=-16:TP=-1.5:LRA=8[out]`;
 
   args.push(
     "-filter_complex",
@@ -567,29 +577,41 @@ async function main() {
     throw new Error(`script.json not found at ${scriptPath}`);
   }
 
-  const spec = JSON.parse(fs.readFileSync(scriptPath, "utf8")) as ScriptSpec;
+  const spec = JSON.parse(fs.readFileSync(scriptPath, "utf8").replace(/^\uFEFF/, "")) as ScriptSpec;
   if (!Array.isArray(spec.scenes) || spec.scenes.length === 0) {
     throw new Error("script.json must contain a non-empty scenes array.");
   }
 
-  const provider = (
+  const rawProvider = (
     getStringFlag(flags, "provider") ||
     process.env.ODIN_VC_TTS_PROVIDER ||
     "edge"
   ).toLowerCase();
+  const provider = rawProvider === "local" ? "f5tts" : rawProvider;
 
   const language = (spec.language || "en").toLowerCase().split("-")[0];
-  const defaultVoice =
-    provider === "elevenlabs"
-      ? ELEVENLABS_DEFAULT_VOICE
-      : provider === "openai"
-        ? OPENAI_DEFAULT_VOICE
-        : provider === "gemini"
-          ? GEMINI_DEFAULT_VOICE
-          : EDGE_VOICE_MAP[language] ?? EDGE_VOICE_MAP.en;
+  let localProfile: VoiceProfile | undefined;
+  let voice: string;
+  if (provider === "f5tts") {
+    const requestedVoice = getStringFlag(flags, "voice") || spec.voice;
+    localProfile = loadVoiceProfile(requestedVoice);
+    voice = localProfile.name;
+  } else {
+    const defaultVoice =
+      provider === "elevenlabs"
+        ? ELEVENLABS_DEFAULT_VOICE
+        : provider === "openai"
+          ? OPENAI_DEFAULT_VOICE
+          : provider === "gemini"
+            ? GEMINI_DEFAULT_VOICE
+            : EDGE_VOICE_MAP[language] ?? EDGE_VOICE_MAP.en;
+    voice = getStringFlag(flags, "voice") || spec.voice || defaultVoice;
+  }
 
-  const voice = getStringFlag(flags, "voice") || spec.voice || defaultVoice;
-  const rate = getStringFlag(flags, "rate") || spec.rate || DEFAULT_EDGE_RATE;
+  const rate =
+    getStringFlag(flags, "rate") ||
+    spec.rate ||
+    (provider === "f5tts" ? `${localProfile?.speed ?? 1.0}` : DEFAULT_EDGE_RATE);
   const pitch = getStringFlag(flags, "pitch") || spec.pitch || DEFAULT_EDGE_PITCH;
 
   console.log(`[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}, Rate=${rate}, Pitch=${pitch}`);
@@ -604,73 +626,236 @@ async function main() {
     words: WordToken[];
   }> = new Array(spec.scenes.length);
 
-  // Synthesize in 2-wide batches with per-scene disk cache
-  for (let start = 0; start < spec.scenes.length; start += 2) {
-    const batch = spec.scenes.slice(start, start + 2);
-    if (start > 0) await sleep(600);
+  if (provider === "f5tts" && localProfile) {
+    const refStat = fs.statSync(localProfile.refWav);
+    const refSig = `${refStat.size}:${Math.round(refStat.mtimeMs)}:${localProfile.refText}`;
+    const explicitRateFlag = getStringFlag(flags, "rate");
+    const pending: Array<{
+      idx: number;
+      id: string;
+      cleanNarration: string;
+      speed: number;
+      pauseAfterMs: number;
+      audioCachePath: string;
+      metaCachePath: string;
+      tmpWavPath: string;
+    }> = [];
 
-    await Promise.all(
-      batch.map(async (scene, offset) => {
-        const idx = start + offset;
-        const cleanNarration = sanitizeNarrationDashes(scene.narration);
-        const sceneRate = scene.rate || rate;
-        const scenePitch = scene.pitch || pitch;
-        const pauseAfterMs =
-          typeof scene.pauseAfterMs === "number"
-            ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 420 : 200)
-            : idx === spec.scenes.length - 1
-              ? 380
-              : 130;
+    for (let idx = 0; idx < spec.scenes.length; idx++) {
+      const scene = spec.scenes[idx];
+      const cleanNarration = sanitizeNarrationDashes(scene.narration);
+      const explicitSceneRate = scene.rate || explicitRateFlag || spec.rate;
+      const speed = explicitSceneRate
+        ? rateStringToSpeed(explicitSceneRate, localProfile.speed || 1.0)
+        : localProfile.speed || 1.0;
+      const pauseAfterMs =
+        typeof scene.pauseAfterMs === "number"
+          ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 420 : 200)
+          : idx === spec.scenes.length - 1
+            ? 380
+            : 130;
 
-        const cacheKey = crypto
-          .createHash("sha256")
-          .update(`${provider}|${voice}|${sceneRate}|${scenePitch}|trim-v1|${cleanNarration}`)
-          .digest("hex")
-          .slice(0, 16);
+      const cacheKey = crypto
+        .createHash("sha256")
+        .update(`f5tts|${localProfile.name}|${refSig}|${speed}|${localProfile.nfeSteps}|trim-v1|${cleanNarration}`)
+        .digest("hex")
+        .slice(0, 16);
 
-        const audioCachePath = path.join(cacheDir, `${cacheKey}.audio`);
-        const metaCachePath = path.join(cacheDir, `${cacheKey}.json`);
+      const audioCachePath = path.join(cacheDir, `${cacheKey}.audio`);
+      const metaCachePath = path.join(cacheDir, `${cacheKey}.json`);
 
-        if (fs.existsSync(audioCachePath) && fs.existsSync(metaCachePath)) {
-          const cached = JSON.parse(fs.readFileSync(metaCachePath, "utf8")) as {
-            durationMs: number;
-            words: WordToken[];
-          };
-          console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
-          sceneArtifacts[idx] = {
-            path: audioCachePath,
-            pauseAfterMs,
-            durationMs: cached.durationMs,
-            words: restorePunctuation(cached.words, cleanNarration),
-          };
-          return;
-        }
-
-        console.log(
-          `[odin-vc:tts] Synthesizing scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (rate=${sceneRate}, pitch=${scenePitch})`
-        );
-        let synthesized: { durationMs: number; words: WordToken[] };
-        if (provider === "edge") {
-          synthesized = await synthesizeEdge(cleanNarration, voice, sceneRate, scenePitch, audioCachePath);
-        } else if (provider === "elevenlabs") {
-          synthesized = await synthesizeElevenLabs(cleanNarration, voice, audioCachePath);
-        } else if (provider === "openai") {
-          synthesized = await synthesizeOpenAI(cleanNarration, voice, audioCachePath);
-        } else if (provider === "gemini") {
-          synthesized = await synthesizeGemini(cleanNarration, voice, audioCachePath);
-        } else {
-          throw new Error(`Unsupported TTS provider "${provider}".`);
-        }
-
-        fs.writeFileSync(metaCachePath, JSON.stringify(synthesized));
+      if (fs.existsSync(audioCachePath) && fs.existsSync(metaCachePath)) {
+        const cached = JSON.parse(fs.readFileSync(metaCachePath, "utf8")) as {
+          durationMs: number;
+          words: WordToken[];
+        };
+        console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
         sceneArtifacts[idx] = {
           path: audioCachePath,
           pauseAfterMs,
-          durationMs: synthesized.durationMs,
-          words: synthesized.words,
+          durationMs: cached.durationMs,
+          words: restorePunctuation(cached.words, cleanNarration),
         };
-      })
-    );
+      } else {
+        pending.push({
+          idx,
+          id: scene.id,
+          cleanNarration,
+          speed,
+          pauseAfterMs,
+          audioCachePath,
+          metaCachePath,
+          tmpWavPath: path.join(cacheDir, `${cacheKey}.raw.wav`),
+        });
+      }
+    }
+
+    if (pending.length > 0) {
+      const py = ensureVoiceEnvInstalled();
+      const worker = resolveWorkerScript();
+      const jobPath = path.join(cacheDir, `.f5tts-batch-${Date.now()}.json`);
+      const jobPayload = {
+        refWav: localProfile.refWav,
+        refText: localProfile.refText,
+        language,
+        nfeSteps: localProfile.nfeSteps || 32,
+        cfgStrength: localProfile.cfgStrength || 2.0,
+        scenes: pending.map((p) => ({
+          id: p.id,
+          text: p.cleanNarration,
+          speed: p.speed,
+          outWav: p.tmpWavPath,
+        })),
+      };
+      fs.writeFileSync(jobPath, JSON.stringify(jobPayload, null, 2));
+
+      console.log(
+        `[odin-vc:tts] Running local F5-TTS GPU batch for ${pending.length} scene(s) with personal voice "${localProfile.name}"...`
+      );
+      let workerOutput: {
+        device: string;
+        peakVramMb: number;
+        synthSec: number;
+        alignSec: number;
+        results: Array<{ id: string; durationMs: number; words: WordToken[] }>;
+      };
+      try {
+        const res = spawnSync(py, [worker, "synthesize-batch", "--job", jobPath], {
+          encoding: "utf8",
+          maxBuffer: 50 * 1024 * 1024,
+        });
+        if (res.stderr && res.stderr.trim().length > 0) {
+          process.stderr.write(res.stderr);
+        }
+        if (res.status !== 0) {
+          throw new Error(`local-voice-worker.py failed (exit ${res.status}):\n${res.stderr || res.stdout}`);
+        }
+        const lines = (res.stdout || "")
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const jsonLine = [...lines].reverse().find((l) => l.startsWith("{") && l.endsWith("}"));
+        if (!jsonLine) {
+          throw new Error(`Worker did not emit JSON result. stdout:\n${res.stdout}`);
+        }
+        workerOutput = JSON.parse(jsonLine);
+      } finally {
+        fs.rmSync(jobPath, { force: true });
+      }
+
+      console.log(
+        `[odin-vc:tts] F5-TTS batch done on ${workerOutput.device} (peak VRAM ${workerOutput.peakVramMb} MB | synth ${workerOutput.synthSec}s | align ${workerOutput.alignSec}s)`
+      );
+
+      for (let i = 0; i < pending.length; i++) {
+        const p = pending[i];
+        const resItem = workerOutput.results[i];
+        const enc = spawnSync(
+          "ffmpeg",
+          ["-y", "-i", p.tmpWavPath, "-c:a", "libmp3lame", "-ar", "44100", "-b:a", "192k", "-f", "mp3", p.audioCachePath],
+          { encoding: "utf8" }
+        );
+        fs.rmSync(p.tmpWavPath, { force: true });
+        if (enc.status !== 0) {
+          throw new Error(`FFmpeg MP3 encode failed for scene ${p.id}:\n${enc.stderr}`);
+        }
+
+        const rawDurationMs = probeDurationMs(p.audioCachePath);
+        const rawWords = Array.isArray(resItem?.words) ? resItem.words : [];
+        const maxWordEndMs = rawWords.length > 0 ? Math.max(...rawWords.map((w) => w.endMs)) : 0;
+        const durationMs = trimTrailingSilence(p.audioCachePath, rawDurationMs, maxWordEndMs + 45);
+        const clampedWords = rawWords
+          .map((w) => ({
+            text: w.text,
+            startMs: Math.max(0, Math.min(durationMs - 40, w.startMs)),
+            endMs: Math.min(durationMs, Math.max(w.startMs + 40, w.endMs)),
+          }))
+          .filter((w) => w.text.length > 0 && w.endMs > w.startMs);
+
+        const finalWords =
+          clampedWords.length > 0
+            ? restorePunctuation(clampedWords, p.cleanNarration)
+            : alignWordsProportionally(p.cleanNarration, durationMs);
+
+        const synthesized = { durationMs, words: finalWords };
+        fs.writeFileSync(p.metaCachePath, JSON.stringify(synthesized));
+        sceneArtifacts[p.idx] = {
+          path: p.audioCachePath,
+          pauseAfterMs: p.pauseAfterMs,
+          durationMs,
+          words: finalWords,
+        };
+      }
+    }
+  } else {
+    // Synthesize in 2-wide batches with per-scene disk cache
+    for (let start = 0; start < spec.scenes.length; start += 2) {
+      const batch = spec.scenes.slice(start, start + 2);
+      if (start > 0) await sleep(600);
+
+      await Promise.all(
+        batch.map(async (scene, offset) => {
+          const idx = start + offset;
+          const cleanNarration = sanitizeNarrationDashes(scene.narration);
+          const sceneRate = scene.rate || rate;
+          const scenePitch = scene.pitch || pitch;
+          const pauseAfterMs =
+            typeof scene.pauseAfterMs === "number"
+              ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 420 : 200)
+              : idx === spec.scenes.length - 1
+                ? 380
+                : 130;
+
+          const cacheKey = crypto
+            .createHash("sha256")
+            .update(`${provider}|${voice}|${sceneRate}|${scenePitch}|trim-v1|${cleanNarration}`)
+            .digest("hex")
+            .slice(0, 16);
+
+          const audioCachePath = path.join(cacheDir, `${cacheKey}.audio`);
+          const metaCachePath = path.join(cacheDir, `${cacheKey}.json`);
+
+          if (fs.existsSync(audioCachePath) && fs.existsSync(metaCachePath)) {
+            const cached = JSON.parse(fs.readFileSync(metaCachePath, "utf8")) as {
+              durationMs: number;
+              words: WordToken[];
+            };
+            console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
+            sceneArtifacts[idx] = {
+              path: audioCachePath,
+              pauseAfterMs,
+              durationMs: cached.durationMs,
+              words: restorePunctuation(cached.words, cleanNarration),
+            };
+            return;
+          }
+
+          console.log(
+            `[odin-vc:tts] Synthesizing scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (rate=${sceneRate}, pitch=${scenePitch})`
+          );
+          let synthesized: { durationMs: number; words: WordToken[] };
+          if (provider === "edge") {
+            synthesized = await synthesizeEdge(cleanNarration, voice, sceneRate, scenePitch, audioCachePath);
+          } else if (provider === "elevenlabs") {
+            synthesized = await synthesizeElevenLabs(cleanNarration, voice, audioCachePath);
+          } else if (provider === "openai") {
+            synthesized = await synthesizeOpenAI(cleanNarration, voice, audioCachePath);
+          } else if (provider === "gemini") {
+            synthesized = await synthesizeGemini(cleanNarration, voice, audioCachePath);
+          } else {
+            throw new Error(`Unsupported TTS provider "${provider}".`);
+          }
+
+          fs.writeFileSync(metaCachePath, JSON.stringify(synthesized));
+          sceneArtifacts[idx] = {
+            path: audioCachePath,
+            pauseAfterMs,
+            durationMs: synthesized.durationMs,
+            words: synthesized.words,
+          };
+        })
+      );
+    }
   }
 
   const narrationPath = path.join(projectDir, "narration.mp3");

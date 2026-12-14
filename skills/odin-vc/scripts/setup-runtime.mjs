@@ -41,7 +41,9 @@ function computeTemplateHash(templateDir, scriptsDir) {
   const hash = crypto.createHash("sha256");
   const files = [
     ...collectFilesSorted(templateDir),
-    ...collectFilesSorted(scriptsDir).filter((f) => f.endsWith(".ts")),
+    ...collectFilesSorted(scriptsDir).filter(
+      (f) => f.endsWith(".ts") || f.endsWith(".py")
+    ),
   ];
   for (const f of files) {
     hash.update(path.relative(SKILL_DIR, f));
@@ -186,7 +188,7 @@ export function ensureRuntime(options = {}) {
     const runtimeScriptsDir = path.join(runtimeDir, "scripts");
     fs.mkdirSync(runtimeScriptsDir, { recursive: true });
     for (const entry of fs.readdirSync(scriptsDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(".ts")) {
+      if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".py"))) {
         fs.copyFileSync(
           path.join(scriptsDir, entry.name),
           path.join(runtimeScriptsDir, entry.name)
@@ -209,7 +211,9 @@ export function ensureRuntime(options = {}) {
     fs.rmSync(path.join(outAssetsDir, "bgm", "editorial-pulse.wav"), { force: true });
   }
 
-  if (needsSync && fs.existsSync(assetsDir)) {
+  // Always sync curated offline real-foley vault & custom drop-in SFX when present
+  const shouldSyncVault = needsSync || needsSfx || !fs.existsSync(path.join(runtimeDir, "public", "assets", "sfx-vault"));
+  if (shouldSyncVault && fs.existsSync(assetsDir)) {
     copyDirRecursive(assetsDir, path.join(runtimeDir, "public", "assets"));
   }
 

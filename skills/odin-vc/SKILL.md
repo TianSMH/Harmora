@@ -5,8 +5,9 @@ description: >
   from any topic, footage, local file, or reference video URL — combining native
   reference video imitation (/reference-to-motion), custom 2D/2.5D motion graphics
   (/video-motion-graphics), footage & beat editing (/video-editor), and 5 visual
-  engines (@vector, @storybook, @pixar3d, @pixel3d, @story3d) with Edge TTS prosody,
-  transparent captions, 26 DSP foley SFX, and mood-synced audio.
+  engines (@vector, @storybook, @pixar3d, @pixel3d, @story3d) with local personal
+  voice cloning (F5-TTS) or Edge TTS prosody, transparent captions, a 36-sound offline
+  real-foley SFX vault + multi-layer mixing, and mood-synced audio.
 ---
 
 # OdinVC — Video Generator & Editor Skill (v4.6)
@@ -68,14 +69,14 @@ Pick the right timeline driver for the request:
 ## Stage 2 — Audio-First TTS, Beats & Media
 
 ```powershell
-# Narration-driven:
-node skills/odin-vc/scripts/odin-vc.mjs tts --project "./odin-vc-output/<slug>"
+# Narration-driven (default zero-key Edge TTS, or --provider f5tts for your personal voice clone):
+node skills/odin-vc/scripts/odin-vc.mjs tts --project "./odin-vc-output/<slug>" [--provider f5tts --voice my-voice]
 
 # Optional web photos, clips, or commentary:
 node skills/odin-vc/scripts/odin-vc.mjs media --project "./odin-vc-output/<slug>" --type image --id "hero" --query "..."
 ```
 
-- `tts` uses zero-key `@andresaya/edge-tts` by default (`en-US-BrianMultilingualNeural`, per-scene prosody, trailing silence trim, punctuation restore; see `references/voices.md`).
+- `tts` defaults to zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural`) and also supports **100% free local personal voice cloning (`--provider f5tts`)** via `odin-vc.mjs voice` (`F5-TTS` + `faster-whisper`; see `references/voices.md`).
 - Read `./odin-vc-output/<slug>/timing-summary.txt` (or command stdout) for scene frame bounds.
 
 ---

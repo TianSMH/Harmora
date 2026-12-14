@@ -82,10 +82,60 @@ export type SfxName =
   | "antibody-volley"
   | "dawn-shimmer";
 
+export type VaultSfxName =
+  | "vault/whoosh-fast"
+  | "vault/whoosh-deep"
+  | "vault/whoosh-whip"
+  | "vault/whoosh-air"
+  | "vault/riser-tension"
+  | "vault/riser-reverse"
+  | "vault/tape-rewind"
+  | "vault/impact-punch"
+  | "vault/impact-cinematic"
+  | "vault/impact-wood"
+  | "vault/impact-metal"
+  | "vault/impact-thud"
+  | "vault/impact-slap"
+  | "vault/drop-sub"
+  | "vault/ui-click"
+  | "vault/ui-toggle-on"
+  | "vault/ui-toggle-off"
+  | "vault/ui-pop"
+  | "vault/ui-pop-bubble"
+  | "vault/ui-confirm"
+  | "vault/ui-error"
+  | "vault/ui-glitch"
+  | "vault/key-type"
+  | "vault/camera-shutter"
+  | "vault/glass-shatter"
+  | "vault/ceramic-crash"
+  | "vault/paper-rip"
+  | "vault/paper-flip"
+  | "vault/water-splash"
+  | "vault/comic-bonk"
+  | "vault/bell-ding"
+  | "vault/cash-register"
+  | "vault/footstep-hard"
+  | "vault/door-slam"
+  | "vault/switch-heavy"
+  | "vault/spark-zap";
+
 export interface SfxCue {
   frame: number;
-  sound: SfxName | (string & {});
+  sound: SfxName | VaultSfxName | (string & {});
   volume?: number;
+  /** Pitch/speed multiplier (e.g. 0.92..1.14) to add organic variation. */
+  playbackRate?: number;
+  /** Optional clip length override in frames (defaults to ~3.5s). */
+  durationInFrames?: number;
+  /** Soft fade-in duration in frames (useful for risers and textures). */
+  fadeInFrames?: number;
+  /** Soft fade-out duration in frames (prevents abrupt tail cuts). */
+  fadeOutFrames?: number;
+  /** Automatic ducking strength (0..0.8) while narration words are active. */
+  duckDuringVoice?: number;
+  /** Optional trim offset into the SFX audio file in seconds. */
+  startFromSec?: number;
 }
 
 export interface AudioMixProps {
@@ -94,6 +144,10 @@ export interface AudioMixProps {
   sfxCues?: SfxCue[];
   bgm?: boolean | string;
   bgmVolume?: number;
+  /** How strongly BGM ducks while narration speaks (0..0.85, default 0.56). */
+  bgmDuckAmount?: number;
+  /** Narration voice track volume multiplier (default 1.0). */
+  narrationVolume?: number;
   moodSegments?: Array<{ startFrame: number; mood: CinemaMood }>;
 }
 

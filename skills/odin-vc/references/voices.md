@@ -47,7 +47,31 @@ By default, Edge TTS synthesizes with `--rate "+12%"` and `--pitch "+2Hz"`, trim
 
 ---
 
-## 2. Optional Cloud Upgrades
+## 2. Personal Local Voice Cloning (`f5tts` — 100% Free on Local GPU)
+
+Clone your own voice from a single **8–11 second** clip (strictly under 12s) using **F5-TTS** (`F5TTS_v1_Base`) + local **`faster-whisper`** forced word alignment — zero API keys, zero monthly fees, designed to stay safely within **4 GB VRAM** (loads F5-TTS once per video batch, unloads CUDA completely, then aligns words on CPU `int8`).
+
+```powershell
+# One-time isolated Python 3.11 + CUDA PyTorch + F5-TTS + Whisper setup (~/.cache/odin-vc/voice-env):
+node skills/odin-vc/scripts/odin-vc.mjs voice setup
+
+# Register your clean 10-14s voice recording (auto-cleans noise/silence & auto-transcribes):
+node skills/odin-vc/scripts/odin-vc.mjs voice add "./odin-vc-voices/raw.wav" --name my-voice
+
+# Generate a quick preview clip (odin-vc-voices/my-voice/test-preview.wav):
+node skills/odin-vc/scripts/odin-vc.mjs voice test --name my-voice
+
+# Narrate any OdinVC video in your own voice:
+node skills/odin-vc/scripts/odin-vc.mjs tts --project "./odin-vc-output/<slug>" --provider f5tts --voice my-voice
+```
+
+- Personal voice files live in `odin-vc-voices/` (gitignored so your voice samples stay private).
+- Save multiple energy profiles (`my-voice-hype`, `my-voice-calm`, `my-voice-story`) — F5-TTS mirrors the exact pacing and expressiveness of each 12-second reference clip!
+- All providers (Edge, F5-TTS, ElevenLabs, OpenAI, Gemini) pass through OdinVC's broadcast vocal mastering chain (80Hz highpass, warm chest EQ, 3.2kHz presence, gentle de-ess, podcast compressor, and `-16 LUFS` loudnorm).
+
+---
+
+## 3. Optional Cloud Upgrades
 
 | Provider | Env Variable | Default Voice | Timestamp Source |
 | :--- | :--- | :--- | :--- |

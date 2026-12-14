@@ -13,3 +13,8 @@ Thumbs.db
 __pycache__/
 *.pyc
 odin-vc-refs/
+odin-vc-voices/*
+!odin-vc-voices/README.md
+!odin-vc-voices/RECORDING-SCRIPT.txt
+odin-vc-sfx/*
+!odin-vc-sfx/README.md
