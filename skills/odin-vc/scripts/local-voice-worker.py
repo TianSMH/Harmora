@@ -87,8 +87,8 @@ def cmd_synthesize_batch(job_path: str) -> None:
     ref_wav = job["refWav"]
     ref_text = job["refText"]
     language = job.get("language") or "en"
-    nfe_steps = int(job.get("nfeSteps") or 32)
-    cfg_strength = float(job.get("cfgStrength") or 2.0)
+    default_nfe = int(job.get("nfeSteps") or 48)
+    default_cfg = float(job.get("cfgStrength") or 1.65)
     scenes = job.get("scenes") or []
 
     if not scenes:
@@ -106,22 +106,57 @@ def cmd_synthesize_batch(job_path: str) -> None:
     # =========================================================================
     t_synth_start = time.time()
     log(f"Phase 1/2: Loading F5TTS_v1_Base on {device} for {len(scenes)} scene(s)...")
-    f5 = F5TTS(model="F5TTS_v1_Base", device=device)
+
+    # On 4 GB Windows GPUs, safetensors direct-to-CUDA loading can intermittently fail
+    # with "invalid python storage" when VRAM is fragmented by desktop apps. Staging
+    # safetensors via CPU before moving tensors to CUDA eliminates this cleanly.
+    import safetensors.torch as _st_torch
+    import f5_tts.infer.utils_infer as _f5_infer
+
+    _orig_load_file = _st_torch.load_file
+
+    def _safe_load_file(filename, device="cpu"):
+        try:
+            return _orig_load_file(filename, device=device)
+        except RuntimeError:
+            log("  safetensors direct-CUDA load hit VRAM fragmentation; staging via CPU -> CUDA...")
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            state = _orig_load_file(filename, device="cpu")
+            if str(device).startswith("cuda"):
+                return {k: v.to(device) for k, v in state.items()}
+            return state
+
+    _st_torch.load_file = _safe_load_file
+    _f5_infer.load_file = _safe_load_file
+    try:
+        f5 = F5TTS(model="F5TTS_v1_Base", device=device)
+    finally:
+        _st_torch.load_file = _orig_load_file
+        _f5_infer.load_file = _orig_load_file
 
     synth_meta = []
     for idx, sc in enumerate(scenes):
         sc_id = sc.get("id", f"scene-{idx+1}")
         gen_text = str(sc["text"]).strip()
-        speed = float(sc.get("speed") or 1.0)
+        speed = float(sc.get("speed") or 0.96)
+        nfe_steps = int(sc.get("nfeSteps") or default_nfe)
+        cfg_strength = float(sc.get("cfgStrength") or default_cfg)
+        sc_ref_wav = sc.get("refWav") or ref_wav
+        sc_ref_text = sc.get("refText") or ref_text
+        seed = int(sc.get("seed") if sc.get("seed") is not None else (42 + idx))
         out_wav = sc["outWav"]
         os.makedirs(os.path.dirname(os.path.abspath(out_wav)), exist_ok=True)
 
-        log(f"  Synthesizing [{idx+1}/{len(scenes)}] {sc_id} (speed={speed:.2f}, nfe={nfe_steps})...")
+        log(
+            f"  Synthesizing [{idx+1}/{len(scenes)}] {sc_id} "
+            f"(speed={speed:.2f}, cfg={cfg_strength:.2f}, nfe={nfe_steps})..."
+        )
         t0 = time.time()
         with torch.inference_mode():
             wav, sr, _ = f5.infer(
-                ref_file=ref_wav,
-                ref_text=ref_text,
+                ref_file=sc_ref_wav,
+                ref_text=sc_ref_text,
                 gen_text=gen_text,
                 show_info=lambda m: log(f"    {m}"),
                 target_rms=0.1,
@@ -132,7 +167,7 @@ def cmd_synthesize_batch(job_path: str) -> None:
                 speed=speed,
                 remove_silence=False,
                 file_wave=out_wav,
-                seed=42 + idx,
+                seed=seed,
             )
         if not os.path.exists(out_wav):
             sf.write(out_wav, wav, sr)

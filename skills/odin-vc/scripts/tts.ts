@@ -22,6 +22,13 @@ import {
   resolveWorkerScript,
   type VoiceProfile,
 } from "./voice";
+import {
+  DELIVERY_PRESETS,
+  applyVoiceEnvironment,
+  normalizeDelivery,
+  normalizeEnvironment,
+  type VoiceEnvironment,
+} from "./voice-fx";
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -534,18 +541,17 @@ function concatAndNormalizeScenes(
   for (let i = 0; i < sceneFiles.length; i++) {
     const item = sceneFiles[i];
     args.push("-i", item.path);
-    args.push("-f", "lavfi", "-t", (item.pauseAfterMs / 1000).toFixed(3), "-i", "anullsrc=r=44100:cl=mono");
+    args.push("-f", "lavfi", "-t", (item.pauseAfterMs / 1000).toFixed(3), "-i", "anullsrc=r=48000:cl=stereo");
 
-    filterInputs.push(`[${inputIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[s${i}]`);
-    filterInputs.push(`[${inputIdx + 1}:a]aformat=sample_fmts=fltp:channel_layouts=mono[p${i}]`);
+    filterInputs.push(`[${inputIdx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[s${i}]`);
+    filterInputs.push(`[${inputIdx + 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo[p${i}]`);
     inputIdx += 2;
   }
 
+  // Each scene is already individually mastered with its exact studio/acoustic environment via voice-fx.ts,
+  // so concatenation preserves per-scene contrast (e.g. underwater -> podcast -> cavern) cleanly with safety peak limiting.
   const concatChain = sceneFiles.map((_, i) => `[s${i}][p${i}]`).join("");
-  const filterComplex =
-    `${filterInputs.join(";")};` +
-    `${concatChain}concat=n=${sceneFiles.length * 2}:v=0:a=1[raw];` +
-    `[raw]highpass=f=80,equalizer=f=220:t=q:w=1.1:g=1.2,equalizer=f=3200:t=q:w=1.3:g=2.2,equalizer=f=6800:t=q:w=2.0:g=-1.5,acompressor=threshold=-20dB:ratio=2.6:attack=8:release=110:makeup=2,loudnorm=I=-16:TP=-1.5:LRA=8[out]`;
+  const filterComplex = `${filterInputs.join(";")};${concatChain}concat=n=${sceneFiles.length * 2}:v=0:a=1[raw];[raw]alimiter=limit=0.90:attack=3:release=60[out]`;
 
   args.push(
     "-filter_complex",
@@ -555,7 +561,9 @@ function concatAndNormalizeScenes(
     "-c:a",
     "libmp3lame",
     "-ar",
-    "44100",
+    "48000",
+    "-ac",
+    "2",
     "-b:a",
     "192k",
     outMp3
@@ -563,7 +571,7 @@ function concatAndNormalizeScenes(
 
   const res = spawnSync("ffmpeg", args, { encoding: "utf8" });
   if (res.status !== 0) {
-    throw new Error(`ffmpeg concat/loudnorm failed:\n${res.stderr}`);
+    throw new Error(`ffmpeg concat/master failed:\n${res.stderr}`);
   }
 }
 
@@ -611,10 +619,14 @@ async function main() {
   const rate =
     getStringFlag(flags, "rate") ||
     spec.rate ||
-    (provider === "f5tts" ? `${localProfile?.speed ?? 1.0}` : DEFAULT_EDGE_RATE);
+    (provider === "f5tts" ? `${localProfile?.speed ?? 0.96}` : DEFAULT_EDGE_RATE);
   const pitch = getStringFlag(flags, "pitch") || spec.pitch || DEFAULT_EDGE_PITCH;
+  const defaultDelivery = normalizeDelivery(getStringFlag(flags, "delivery") || spec.delivery);
+  const defaultEnvFlag = getStringFlag(flags, "env") || getStringFlag(flags, "environment") || spec.environment;
 
-  console.log(`[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}, Rate=${rate}, Pitch=${pitch}`);
+  console.log(
+    `[odin-vc:tts] Provider=${provider}, Language=${language}, Voice=${voice}, Rate=${rate}, Delivery=${defaultDelivery ?? "default"}, Env=${normalizeEnvironment(defaultEnvFlag)}`
+  );
 
   const cacheDir = path.join(projectDir, ".tts-cache");
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -627,14 +639,27 @@ async function main() {
   }> = new Array(spec.scenes.length);
 
   if (provider === "f5tts" && localProfile) {
-    const refStat = fs.statSync(localProfile.refWav);
-    const refSig = `${refStat.size}:${Math.round(refStat.mtimeMs)}:${localProfile.refText}`;
     const explicitRateFlag = getStringFlag(flags, "rate");
+    const profileCache = new Map<string, VoiceProfile>([[localProfile.name, localProfile]]);
+    const getProfile = (name?: string): VoiceProfile => {
+      if (!name) return localProfile!;
+      const existing = profileCache.get(name);
+      if (existing) return existing;
+      const loaded = loadVoiceProfile(name);
+      profileCache.set(name, loaded);
+      profileCache.set(loaded.name, loaded);
+      return loaded;
+    };
+
     const pending: Array<{
       idx: number;
       id: string;
       cleanNarration: string;
+      profile: VoiceProfile;
       speed: number;
+      cfgStrength: number;
+      nfeSteps: number;
+      env: VoiceEnvironment;
       pauseAfterMs: number;
       audioCachePath: string;
       metaCachePath: string;
@@ -644,10 +669,19 @@ async function main() {
     for (let idx = 0; idx < spec.scenes.length; idx++) {
       const scene = spec.scenes[idx];
       const cleanNarration = sanitizeNarrationDashes(scene.narration);
+      const sceneProfile = getProfile(scene.voice);
+      const sceneDelivery = normalizeDelivery(scene.delivery) ?? defaultDelivery;
+      const preset = sceneDelivery ? DELIVERY_PRESETS[sceneDelivery] : undefined;
+      const env = normalizeEnvironment(
+        scene.environment || defaultEnvFlag || preset?.defaultEnv || "podcast"
+      );
+
+      const baseSpeed = preset?.speed ?? sceneProfile.speed ?? 0.96;
       const explicitSceneRate = scene.rate || explicitRateFlag || spec.rate;
-      const speed = explicitSceneRate
-        ? rateStringToSpeed(explicitSceneRate, localProfile.speed || 1.0)
-        : localProfile.speed || 1.0;
+      const speed = explicitSceneRate ? rateStringToSpeed(explicitSceneRate, baseSpeed) : baseSpeed;
+      const cfgStrength = preset?.cfgStrength ?? sceneProfile.cfgStrength ?? 1.65;
+      const nfeSteps = preset?.nfeSteps ?? sceneProfile.nfeSteps ?? 48;
+
       const pauseAfterMs =
         typeof scene.pauseAfterMs === "number"
           ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 420 : 200)
@@ -655,9 +689,13 @@ async function main() {
             ? 380
             : 130;
 
+      const refStat = fs.statSync(sceneProfile.refWav);
+      const refSig = `${refStat.size}:${Math.round(refStat.mtimeMs)}:${sceneProfile.refText}`;
       const cacheKey = crypto
         .createHash("sha256")
-        .update(`f5tts|${localProfile.name}|${refSig}|${speed}|${localProfile.nfeSteps}|trim-v1|${cleanNarration}`)
+        .update(
+          `f5tts-v2|${sceneProfile.name}|${refSig}|${speed}|${cfgStrength}|${nfeSteps}|${env}|${cleanNarration}`
+        )
         .digest("hex")
         .slice(0, 16);
 
@@ -669,7 +707,7 @@ async function main() {
           durationMs: number;
           words: WordToken[];
         };
-        console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
+        console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (env=${env})`);
         sceneArtifacts[idx] = {
           path: audioCachePath,
           pauseAfterMs,
@@ -681,7 +719,11 @@ async function main() {
           idx,
           id: scene.id,
           cleanNarration,
+          profile: sceneProfile,
           speed,
+          cfgStrength,
+          nfeSteps,
+          env,
           pauseAfterMs,
           audioCachePath,
           metaCachePath,
@@ -698,19 +740,23 @@ async function main() {
         refWav: localProfile.refWav,
         refText: localProfile.refText,
         language,
-        nfeSteps: localProfile.nfeSteps || 32,
-        cfgStrength: localProfile.cfgStrength || 2.0,
+        nfeSteps: localProfile.nfeSteps || 48,
+        cfgStrength: localProfile.cfgStrength || 1.65,
         scenes: pending.map((p) => ({
           id: p.id,
           text: p.cleanNarration,
           speed: p.speed,
+          cfgStrength: p.cfgStrength,
+          nfeSteps: p.nfeSteps,
+          refWav: p.profile.refWav,
+          refText: p.profile.refText,
           outWav: p.tmpWavPath,
         })),
       };
       fs.writeFileSync(jobPath, JSON.stringify(jobPayload, null, 2));
 
       console.log(
-        `[odin-vc:tts] Running local F5-TTS GPU batch for ${pending.length} scene(s) with personal voice "${localProfile.name}"...`
+        `[odin-vc:tts] Running local F5-TTS GPU batch for ${pending.length} scene(s)...`
       );
       let workerOutput: {
         device: string;
@@ -750,9 +796,10 @@ async function main() {
       for (let i = 0; i < pending.length; i++) {
         const p = pending[i];
         const resItem = workerOutput.results[i];
+        const tmpCleanPath = `${p.tmpWavPath}.trimmed.mp3`;
         const enc = spawnSync(
           "ffmpeg",
-          ["-y", "-i", p.tmpWavPath, "-c:a", "libmp3lame", "-ar", "44100", "-b:a", "192k", "-f", "mp3", p.audioCachePath],
+          ["-y", "-i", p.tmpWavPath, "-c:a", "libmp3lame", "-ar", "48000", "-b:a", "192k", "-f", "mp3", tmpCleanPath],
           { encoding: "utf8" }
         );
         fs.rmSync(p.tmpWavPath, { force: true });
@@ -760,22 +807,31 @@ async function main() {
           throw new Error(`FFmpeg MP3 encode failed for scene ${p.id}:\n${enc.stderr}`);
         }
 
-        const rawDurationMs = probeDurationMs(p.audioCachePath);
+        const rawDurationMs = probeDurationMs(tmpCleanPath);
         const rawWords = Array.isArray(resItem?.words) ? resItem.words : [];
         const maxWordEndMs = rawWords.length > 0 ? Math.max(...rawWords.map((w) => w.endMs)) : 0;
-        const durationMs = trimTrailingSilence(p.audioCachePath, rawDurationMs, maxWordEndMs + 45);
+        const speechDurationMs = trimTrailingSilence(tmpCleanPath, rawDurationMs, maxWordEndMs + 45);
+
+        // Apply Waveform studio podcast mastering OR requested physical acoustic environment!
+        const mastered = applyVoiceEnvironment(tmpCleanPath, p.audioCachePath, p.env, {
+          format: "mp3",
+          bitrate: "192k",
+        });
+        fs.rmSync(tmpCleanPath, { force: true });
+
+        const durationMs = mastered.durationMs;
         const clampedWords = rawWords
           .map((w) => ({
             text: w.text,
-            startMs: Math.max(0, Math.min(durationMs - 40, w.startMs)),
-            endMs: Math.min(durationMs, Math.max(w.startMs + 40, w.endMs)),
+            startMs: Math.max(0, Math.min(speechDurationMs - 40, w.startMs)),
+            endMs: Math.min(speechDurationMs, Math.max(w.startMs + 40, w.endMs)),
           }))
           .filter((w) => w.text.length > 0 && w.endMs > w.startMs);
 
         const finalWords =
           clampedWords.length > 0
             ? restorePunctuation(clampedWords, p.cleanNarration)
-            : alignWordsProportionally(p.cleanNarration, durationMs);
+            : alignWordsProportionally(p.cleanNarration, speechDurationMs);
 
         const synthesized = { durationMs, words: finalWords };
         fs.writeFileSync(p.metaCachePath, JSON.stringify(synthesized));
@@ -797,8 +853,10 @@ async function main() {
         batch.map(async (scene, offset) => {
           const idx = start + offset;
           const cleanNarration = sanitizeNarrationDashes(scene.narration);
+          const sceneVoice = scene.voice || voice;
           const sceneRate = scene.rate || rate;
           const scenePitch = scene.pitch || pitch;
+          const env = normalizeEnvironment(scene.environment || defaultEnvFlag || "podcast");
           const pauseAfterMs =
             typeof scene.pauseAfterMs === "number"
               ? Math.min(scene.pauseAfterMs, idx === spec.scenes.length - 1 ? 420 : 200)
@@ -808,7 +866,7 @@ async function main() {
 
           const cacheKey = crypto
             .createHash("sha256")
-            .update(`${provider}|${voice}|${sceneRate}|${scenePitch}|trim-v1|${cleanNarration}`)
+            .update(`${provider}|${sceneVoice}|${sceneRate}|${scenePitch}|${env}|v2|${cleanNarration}`)
             .digest("hex")
             .slice(0, 16);
 
@@ -820,7 +878,7 @@ async function main() {
               durationMs: number;
               words: WordToken[];
             };
-            console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id}`);
+            console.log(`[odin-vc:tts] Cache hit scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (env=${env})`);
             sceneArtifacts[idx] = {
               path: audioCachePath,
               pauseAfterMs,
@@ -831,27 +889,35 @@ async function main() {
           }
 
           console.log(
-            `[odin-vc:tts] Synthesizing scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (rate=${sceneRate}, pitch=${scenePitch})`
+            `[odin-vc:tts] Synthesizing scene ${idx + 1}/${spec.scenes.length}: ${scene.id} (rate=${sceneRate}, pitch=${scenePitch}, env=${env})`
           );
+          const rawTempPath = `${audioCachePath}.raw.mp3`;
           let synthesized: { durationMs: number; words: WordToken[] };
           if (provider === "edge") {
-            synthesized = await synthesizeEdge(cleanNarration, voice, sceneRate, scenePitch, audioCachePath);
+            synthesized = await synthesizeEdge(cleanNarration, sceneVoice, sceneRate, scenePitch, rawTempPath);
           } else if (provider === "elevenlabs") {
-            synthesized = await synthesizeElevenLabs(cleanNarration, voice, audioCachePath);
+            synthesized = await synthesizeElevenLabs(cleanNarration, sceneVoice, rawTempPath);
           } else if (provider === "openai") {
-            synthesized = await synthesizeOpenAI(cleanNarration, voice, audioCachePath);
+            synthesized = await synthesizeOpenAI(cleanNarration, sceneVoice, rawTempPath);
           } else if (provider === "gemini") {
-            synthesized = await synthesizeGemini(cleanNarration, voice, audioCachePath);
+            synthesized = await synthesizeGemini(cleanNarration, sceneVoice, rawTempPath);
           } else {
             throw new Error(`Unsupported TTS provider "${provider}".`);
           }
 
-          fs.writeFileSync(metaCachePath, JSON.stringify(synthesized));
+          const mastered = applyVoiceEnvironment(rawTempPath, audioCachePath, env, {
+            format: "mp3",
+            bitrate: "192k",
+          });
+          fs.rmSync(rawTempPath, { force: true });
+          const finalResult = { durationMs: mastered.durationMs, words: synthesized.words };
+
+          fs.writeFileSync(metaCachePath, JSON.stringify(finalResult));
           sceneArtifacts[idx] = {
             path: audioCachePath,
             pauseAfterMs,
-            durationMs: synthesized.durationMs,
-            words: synthesized.words,
+            durationMs: finalResult.durationMs,
+            words: finalResult.words,
           };
         })
       );

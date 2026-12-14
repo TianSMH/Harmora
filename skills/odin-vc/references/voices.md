@@ -66,8 +66,12 @@ node skills/odin-vc/scripts/odin-vc.mjs tts --project "./odin-vc-output/<slug>" 
 ```
 
 - Personal voice files live in `odin-vc-voices/` (gitignored so your voice samples stay private).
-- Save multiple energy profiles (`my-voice-hype`, `my-voice-calm`, `my-voice-story`) — F5-TTS mirrors the exact pacing and expressiveness of each 12-second reference clip!
-- All providers (Edge, F5-TTS, ElevenLabs, OpenAI, Gemini) pass through OdinVC's broadcast vocal mastering chain (80Hz highpass, warm chest EQ, 3.2kHz presence, gentle de-ess, podcast compressor, and `-16 LUFS` loudnorm).
+- Save multiple energy profiles (`aveline`, `aveline-playful`, `aveline-calm`) — F5-TTS mirrors the exact pacing and expressiveness of each reference clip!
+- **Waveform-Matched Studio Podcast Humanizer (Default):** Every provider (Edge, F5-TTS, ElevenLabs, OpenAI, Gemini) automatically runs through OdinVC's **Spotify Pedalboard** studio humanizer (`studio-humanizer.py` + `voice-fx.ts`): SM7B close-mic proximity shelf, Neve-style analog preamp warmth, de-mudded midrange (`450Hz / 1160Hz`), silky studio air, damped micro-booth presence, ultra-quiet `-72 dBFS` treated-studio floor, gentle `deesser`, open optical leveling, and `-14.5 LUFS / -1.0 dBTP` loudness.
+- **Per-Scene Expression & Physical Acoustic Environments (`script.json`):** Add optional `"voice"`, `"delivery"` (`"podcast"`, `"conversational"`, `"excited"`, `"intimate"`, `"dramatic"`), and `"environment"` (`"podcast"`, `"podcast-intimate"`, `"underwater"`, `"cavern"`, `"phone"`, `"walkie-talkie"`, `"behind-wall"`, `"helmet"`, `"stadium"`, `"megaphone"`, `"raw"`) to any scene in `script.json` — or apply any environment standalone via:
+  ```powershell
+  node skills/odin-vc/scripts/odin-vc.mjs voice fx "./clip.mp3" --env underwater --out "./clip-underwater.mp3"
+  ```
 
 ---
 

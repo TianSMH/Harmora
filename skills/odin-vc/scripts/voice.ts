@@ -4,6 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringFlag, hasFlag, parseArgs, probeDurationMs } from "./shared";
+import {
+  DELIVERY_PRESETS,
+  VOICE_ENVIRONMENTS,
+  applyVoiceEnvironment,
+  normalizeDelivery,
+  normalizeEnvironment,
+} from "./voice-fx";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -219,10 +226,10 @@ function cmdSetup(force: boolean): void {
       throw new Error("Failed to install PyTorch CUDA.");
     }
 
-    console.log("[odin-vc:voice] Installing f5-tts, faster-whisper, and soundfile...");
+    console.log("[odin-vc:voice] Installing f5-tts, faster-whisper, soundfile, and pedalboard...");
     const depsRes = spawnSync(
       "uv",
-      ["pip", "install", "--python", py, "--no-cache", "f5-tts", "faster-whisper", "soundfile"],
+      ["pip", "install", "--python", py, "--no-cache", "f5-tts", "faster-whisper", "soundfile", "pedalboard"],
       { stdio: "inherit" }
     );
     if (depsRes.status !== 0) {
@@ -243,23 +250,24 @@ function cmdSetup(force: boolean): void {
   );
 }
 
-function cleanReferenceAudio(inputPath: string, outWav: string): number {
+function cleanReferenceAudio(inputPath: string, outWav: string, denoise = false): number {
   if (!fs.existsSync(inputPath)) {
     throw new Error(`Input voice file not found: ${inputPath}`);
   }
   fs.mkdirSync(path.dirname(outWav), { recursive: true });
 
   const tmpCleaned = `${outWav}.tmp.wav`;
-  const filterChain = [
-    "highpass=f=75",
-    "lowpass=f=11000",
-    "afftdn=nf=-25",
-    "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB",
+  // Preserve full studio bandwidth (never hard-lowpass clean mics!). Only run afftdn when --denoise is explicitly requested.
+  const filters = [
+    "highpass=f=65:poles=2",
+    ...(denoise ? ["afftdn=nf=-26"] : []),
+    "silenceremove=start_periods=1:start_duration=0.04:start_threshold=-45dB",
     "areverse",
-    "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB",
+    "silenceremove=start_periods=1:start_duration=0.04:start_threshold=-45dB",
     "areverse",
-    "loudnorm=I=-18:TP=-1.5:LRA=9",
-  ].join(",");
+    "loudnorm=I=-17:TP=-1.5:LRA=8",
+  ];
+  const filterChain = filters.join(",");
 
   const ff = spawnSync(
     "ffmpeg",
@@ -334,6 +342,8 @@ function cmdAdd(
   language: string,
   speed: number,
   nfeSteps: number,
+  cfgStrength: number,
+  denoise: boolean,
   makeDefault: boolean
 ): void {
   const name = sanitizeProfileName(nameRaw);
@@ -341,8 +351,8 @@ function cmdAdd(
   const profileDir = path.join(voicesDir, name);
   const refWav = path.join(profileDir, "ref.wav");
 
-  console.log(`[odin-vc:voice] Cleaning & normalizing voice sample -> ${refWav}`);
-  const durMs = cleanReferenceAudio(path.resolve(inputPath), refWav);
+  console.log(`[odin-vc:voice] Cleaning & normalizing voice sample (denoise=${denoise}) -> ${refWav}`);
+  const durMs = cleanReferenceAudio(path.resolve(inputPath), refWav, denoise);
   const durationSec = Number((durMs / 1000).toFixed(2));
 
   let refText = explicitText?.trim() || "";
@@ -370,7 +380,7 @@ function cmdAdd(
     language,
     speed,
     nfeSteps,
-    cfgStrength: 2.0,
+    cfgStrength,
     createdAt: new Date().toISOString(),
   };
 
@@ -408,33 +418,50 @@ function cmdList(): void {
   }
 }
 
-function cmdTest(explicitName?: string, text?: string, speedOverride?: number): void {
+function cmdTest(
+  explicitName?: string,
+  text?: string,
+  speedOverride?: number,
+  deliveryRaw?: string,
+  envRaw?: string,
+  explicitOut?: string
+): void {
   const profile = loadVoiceProfile(explicitName);
+  const delivery = normalizeDelivery(deliveryRaw);
+  const preset = delivery ? DELIVERY_PRESETS[delivery] : undefined;
+  const env = normalizeEnvironment(envRaw || preset?.defaultEnv || "podcast");
+
   const sampleText =
     text?.trim() ||
-    "Welcome to Odin V C. Your personal voice clone is now running locally on your GPU, synced frame by frame with crisp studio sound.";
-  const outWav = path.join(profile.dir, "test-preview.wav");
+    "Honestly, once you hear how a proper studio microphone chain opens up a voice, it is really hard to go back. Everything just feels warmer, calmer, and way more human.";
+
+  const rawWav = path.join(profile.dir, ".test-raw.wav");
+  const outMp3 = explicitOut
+    ? path.resolve(explicitOut)
+    : path.join(profile.dir, env === "podcast" ? "test-preview.mp3" : `test-${env}.mp3`);
   const jobPath = path.join(profile.dir, ".test-job.json");
 
   const job = {
     refWav: profile.refWav,
     refText: profile.refText,
     language: profile.language || "en",
-    nfeSteps: profile.nfeSteps || 32,
-    cfgStrength: profile.cfgStrength || 2.0,
+    nfeSteps: preset?.nfeSteps ?? profile.nfeSteps ?? 48,
+    cfgStrength: preset?.cfgStrength ?? profile.cfgStrength ?? 1.65,
     scenes: [
       {
         id: "preview",
         text: sampleText,
-        speed: speedOverride ?? profile.speed ?? 1.0,
-        outWav,
+        speed: speedOverride ?? preset?.speed ?? profile.speed ?? 0.96,
+        outWav: rawWav,
       },
     ],
   };
 
   fs.writeFileSync(jobPath, JSON.stringify(job, null, 2));
   try {
-    console.log(`[odin-vc:voice] Synthesizing test preview with voice "${profile.name}"...`);
+    console.log(
+      `[odin-vc:voice] Synthesizing preview with voice "${profile.name}" (delivery=${delivery ?? "default"}, env=${env})...`
+    );
     const result = runWorkerJson<{
       device: string;
       peakVramMb: number;
@@ -447,26 +474,45 @@ function cmdTest(explicitName?: string, text?: string, speedOverride?: number): 
       }>;
     }>(["synthesize-batch", "--job", jobPath]);
 
+    const mastered = applyVoiceEnvironment(rawWav, outMp3, env, { format: "mp3", bitrate: "192k" });
     const item = result.results[0];
     console.log(
-      `[odin-vc:voice] Preview ready -> ${outWav}\n` +
-        `  Duration: ${(item.durationMs / 1000).toFixed(2)}s | Words aligned: ${item.words.length}\n` +
+      `[odin-vc:voice] Preview ready -> ${outMp3}\n` +
+        `  Environment: ${mastered.environment} | Duration: ${(mastered.durationMs / 1000).toFixed(2)}s | Words aligned: ${item.words.length}\n` +
         `  Device: ${result.device} | Peak VRAM: ${result.peakVramMb} MB | Synth: ${result.synthSec}s | Align: ${result.alignSec}s`
     );
   } finally {
     fs.rmSync(jobPath, { force: true });
+    fs.rmSync(rawWav, { force: true });
   }
 }
 
+function cmdFx(inputPath: string, envRaw: string, outPath?: string): void {
+  const absIn = path.resolve(inputPath);
+  if (!fs.existsSync(absIn)) throw new Error(`Input audio not found: ${absIn}`);
+  const env = normalizeEnvironment(envRaw);
+  const absOut = outPath
+    ? path.resolve(outPath)
+    : path.join(path.dirname(absIn), `${path.basename(absIn, path.extname(absIn))}-${env}.mp3`);
+  const res = applyVoiceEnvironment(absIn, absOut, env);
+  console.log(
+    `[odin-vc:voice] Applied "${res.environment}" acoustic environment -> ${absOut} (${(res.durationMs / 1000).toFixed(2)}s)`
+  );
+}
+
 function printVoiceUsage(): void {
-  console.log(`OdinVC Personal Voice CLI (Local F5-TTS + Whisper on GPU)
+  console.log(`OdinVC Personal Voice CLI (Local F5-TTS + Whisper + Studio Podcast & Acoustic FX)
 
 Usage:
   node skills/odin-vc/scripts/odin-vc.mjs voice setup [--force]
-  node skills/odin-vc/scripts/odin-vc.mjs voice add <audio-file> --name <name> [--text "..."] [--lang en] [--speed 1.0] [--default]
+  node skills/odin-vc/scripts/odin-vc.mjs voice add <audio-file> --name <name> [--text "..."] [--lang en] [--speed 0.96] [--nfe 48] [--cfg 1.65] [--denoise] [--default]
   node skills/odin-vc/scripts/odin-vc.mjs voice list
   node skills/odin-vc/scripts/odin-vc.mjs voice default <name>
-  node skills/odin-vc/scripts/odin-vc.mjs voice test [--name <name>] [--text "..."] [--speed 1.0]
+  node skills/odin-vc/scripts/odin-vc.mjs voice test [--name <name>] [--text "..."] [--delivery podcast|excited|intimate|dramatic] [--env <env>] [--out <file.mp3>]
+  node skills/odin-vc/scripts/odin-vc.mjs voice fx <audio-file> --env <env> [--out <file.mp3>]
+
+Environments:
+  ${VOICE_ENVIRONMENTS.join(", ")}
 `);
 }
 
@@ -492,13 +538,16 @@ function main(): void {
     }
     const speedVal = getStringFlag(flags, "speed");
     const nfeVal = getStringFlag(flags, "nfe");
+    const cfgVal = getStringFlag(flags, "cfg");
     cmdAdd(
       input,
       name,
       getStringFlag(flags, "text"),
       getStringFlag(flags, "lang") || "en",
-      speedVal ? parseFloat(speedVal) || 1.0 : 1.0,
-      nfeVal ? parseInt(nfeVal, 10) || 32 : 32,
+      speedVal ? parseFloat(speedVal) || 0.96 : 0.96,
+      nfeVal ? parseInt(nfeVal, 10) || 48 : 48,
+      cfgVal ? parseFloat(cfgVal) || 1.65 : 1.65,
+      hasFlag(flags, "denoise"),
       hasFlag(flags, "default")
     );
     return;
@@ -523,8 +572,19 @@ function main(): void {
     cmdTest(
       getStringFlag(flags, "name") || positional[1],
       getStringFlag(flags, "text"),
-      speedStr ? parseFloat(speedStr) : undefined
+      speedStr ? parseFloat(speedStr) : undefined,
+      getStringFlag(flags, "delivery"),
+      getStringFlag(flags, "env") || getStringFlag(flags, "environment"),
+      getStringFlag(flags, "out")
     );
+    return;
+  }
+
+  if (sub === "fx") {
+    const input = positional[1] || getStringFlag(flags, "input") || getStringFlag(flags, "file");
+    const envName = getStringFlag(flags, "env") || getStringFlag(flags, "environment") || "podcast";
+    if (!input) throw new Error("Usage: odin-vc.mjs voice fx <audio-file> --env <environment> [--out <file.mp3>]");
+    cmdFx(input, envName, getStringFlag(flags, "out"));
     return;
   }
 

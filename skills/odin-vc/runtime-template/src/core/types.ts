@@ -157,6 +157,12 @@ export interface ScriptScene {
   eyebrow?: string;
   narration: string;
   visualBeat: string;
+  /** Optional per-scene voice override (e.g. "aveline" or "aveline-playful"). */
+  voice?: string;
+  /** Expressive delivery preset: "podcast" | "conversational" | "excited" | "intimate" | "dramatic". */
+  delivery?: string;
+  /** Physical acoustic environment: "podcast" | "podcast-intimate" | "underwater" | "cavern" | "phone" | "walkie-talkie" | "behind-wall" | "helmet" | "stadium" | "megaphone" | "raw". */
+  environment?: string;
   rate?: string;
   pitch?: string;
   pauseAfterMs?: number;
@@ -168,6 +174,8 @@ export interface ScriptSpec {
   topicTag: string;
   language?: string;
   voice?: string;
+  delivery?: string;
+  environment?: string;
   rate?: string;
   pitch?: string;
   palette?: PaletteMode;
