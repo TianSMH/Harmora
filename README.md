@@ -1,40 +1,45 @@
 # OdinVC
 
-**Turn any topic, local file, or URL into a ~60-second animated explainer film—powered by Remotion, Three.js, SVG Cinema & Storybook engines, per-scene Edge TTS prosody, transparent captions, and auto-generated buzz-free DSP foley.**
+**Generate or edit 30–60s trendy Reels, Shorts, and animated explainers — powered by Remotion, Three.js, native reference-video imitation, customizable 2D/2.5D motion graphics, frame-accurate footage editing, Edge TTS prosody, and auto-generated buzz-free DSP foley.**
 
-OdinVC is a portable, open-source AI agent skill ([skills/odin-vc/SKILL.md](skills/odin-vc/SKILL.md)) built on **100% TypeScript / Node.js 20+** that works out of the box with **zero paid API keys**.
+OdinVC is a portable AI agent skill suite ([skills/odin-vc/SKILL.md](skills/odin-vc/SKILL.md)) built on **100% TypeScript / Node.js 20+** that works out of the box with **zero paid API keys**.
 
 *(Previous milestones are tagged `v1`, `v2`, `v3`, and `v4` in git.)*
 
 ---
 
-## Saved Style Commands (`/odin-vc-<style>` & `@style`)
+## Specialist Skills & Saved Styles
 
-All visual styles live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)) and can be invoked directly as slash commands or via `/odin-vc @<style>`:
+All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)):
 
+### Specialist Skills (Imitation, Motion Graphics & Editing)
+| Skill | Slash Command | Purpose |
+| :--- | :--- | :--- |
+| **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, watch `ref.mp4` natively, extract Style DNA + cuts/beats, recreate the style, and graduate it into `/odin-vc-<style>` |
+| **Video Motion Graphics** | `/video-motion-graphics` | Customizable 2D/2.5D Remotion motion graphics: kinetic typography, trendy `9:16` Reel captions, animated UI cards, charts, callouts, masks, and graphic overlays |
+| **Video Editor** | `/video-editor` | Footage cutting (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX restraint, seamless loops, and `--master` loudnorm |
+
+### Saved Visual Engine Styles (`/odin-vc-<style>` & `@style`)
 | Style | Slash Command | `@Tag` | Engine & Default Spec |
 | :--- | :--- | :--- | :--- |
-| **Pixel 3D Mechanical** | `/odin-vc-pixel3d` | `@pixel3d` | `Pixel3DStage` · `1080×1920 @ 60fps` · `30s` silent-first `120 BPM`, `270×480` 4× pixel pass, 4-band toon, X-ray HUD |
 | **2D Cinema Vector** | `/odin-vc-vector` | `@vector` | `CinemaCanvas` · `1920×1080 @ 30fps` · ~60s narrated Kurzgesagt-inspired vector worlds |
 | **2D Storybook Cel** | `/odin-vc-storybook` | `@storybook` | `StorybookCanvas` · `1920×1080 @ 30fps` · ~60s lineless cel-shaded characters |
 | **3D Pixar Flythrough** | `/odin-vc-pixar3d` | `@pixar3d` | `Cinema3DStage` · `1920×1080 @ 30fps` · ~60s volumetric Three.js flythrough with ACES bloom |
-
-*(To study a new viral reference video and save it permanently as `/odin-vc-<name>`, use Stage 0 `skills/watch` + `skills/rea-video` and follow [reference-blueprint.md](skills/odin-vc/references/reference-blueprint.md).)*
+| **Pixel 3D Mechanical** | `/odin-vc-pixel3d` | `@pixel3d` | `Pixel3DStage` · `1080×1920 @ 60fps` · `30s` silent-first `120 BPM`, `270×480` 4× pixel pass, X-ray HUD |
+| **3D Story Diorama** | `/odin-vc-story3d` | `@story3d` | `Story3DStage` · `1080×1920 @ 30fps` · fast-cut cel-outlined 3D dioramas, cutaways, full-bodied 3D characters & `.glb` PBR rigs |
 
 ---
 
-## Key Features (v4.5)
+## Key Features (v4.6)
 
-- **Four Modular Visual Engines (`@odin/core`)**:
-  - **Pixel 3D Mechanical (`Pixel3DStage` & `Pixel3D`)**: `270×480` `RenderPixelatedPass(4)` upscaled `4× NearestFilter`, 4-band `MeshToonMaterial`, `createGhostShell` X-ray wireframes, crisp 2D telemetry HUD & 3D-projected elbow callouts, plus native zero-voiceover (`provider: "silent"`) support.
-  - **3D Pixar Flythrough (`Cinema3DStage` & `Cinema3D`)**: Continuous Catmull-Rom Three.js flythroughs with `EffectComposer` + `UnrealBloomPass` + `ACESFilmicToneMapping`, zero-NaN backlit Fresnel cell shaders, and expressive blinking 3D `createPixarFace` rigs.
-  - **2D Storybook Cel (`StorybookEngine`)**: Lineless hard-edge cel shading (`StorybookCanvas`, `CelSphere`, `CartoonFace`, `StarburstFlare`, `VascularWebLayer`, `PerspectiveTunnel`, `FluidWaveWipe`) with zero UI chrome.
-  - **2D Cinema Vector (`CinemaCanvas`)**: Full-bleed `1920×1080` (16:9) or `1080×1920` (9:16) parallax worlds, `morphPolygons()`, `<VelocityBlur>`, and `<DiegeticCallout>`.
-- **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) supporting per-scene `"rate"` and `"pitch"` overrides in `script.json`, automatic punctuation restoration, trailing silence trimming, and compact `timing-summary.txt` output.
-- **Auto-Generated Buzz-Free Audio Engine (`sfx`)**: `setup` automatically synthesizes **26 phase-integrated DSP foley WAVs** (general, cosmic, and biological/fluid foley) + **3 mood-synced stems** (*curiosity*, *alert*, *uplift*) directly into the runtime cache — keeping the repository lean without committed binary WAV bloat.
-- **Token-Efficient Contact-Sheet QA (`qa`)**: Runs strict `tsc`, audio/timing/dash checks, renders parallel keyframe stills + `2×2` transition bridge strips, and stitches `sheet-scenes-*.jpg` + `sheet-bridges.jpg` contact sheets into `qa-report.json`.
-- **Web Media Ingestion (`media`)**: Pull Wikimedia Commons images, video clips, and Wikipedia commentary (`odin-vc.mjs media`) with `<WebImage>`, `<WebClip>`, and `<CommentaryCard>`.
-- **Parallel-Safe Runtime Slots**: Isolated `src/slots/<slug>/`, `public/slots/<slug>/`, and `.bundle-cache/<slug>/` let multiple swarm agents build and render concurrently.
+- **Native Video-Watching Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a watch-ready `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps) so multimodal agents watch the video natively with frame-accurate timing.
+- **Generator + Video Editor on One Timeline**: Supports narration-driven (`tts`), music/beat-driven (`beatMap.json`), and footage-driven (`<OffthreadVideo>` clips in `media/`) workflows seamlessly.
+- **Five Modular Visual Engines (`@odin/core`)**: `CinemaCanvas`, `StorybookEngine`, `Cinema3DStage`, `Pixel3DStage`, and `Story3DStage`.
+- **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) with per-scene `"rate"`/`"pitch"` overrides, punctuation restoration, trailing silence trimming, and `timing-summary.txt`.
+- **Auto-Generated Buzz-Free Audio Engine (`sfx`)**: Synthesizes **26 phase-integrated DSP foley WAVs** + **3 mood stems** (*curiosity*, *alert*, *uplift*) into the runtime cache.
+- **Portrait-Aware Contact-Sheet QA (`qa`)**: Runs strict `tsc`, audio/timing/dash checks, renders parallel keyframe stills + `2×2` bridge strips, and stitches aspect-matched `16:9` or `9:16` contact sheets.
+- **Verified Rendering & Mastering (`render`)**: HW-accelerated H.264/AAC encoding with software fallback, built-in post-render `ffprobe` + `volumedetect` headroom check (`<= -0.5 dB`), and optional `--master` EBU R128 loudness normalization.
+- **Parallel-Safe Runtime Slots**: Isolated `src/slots/<slug>/`, `public/slots/<slug>/`, and `.bundle-cache/<slug>/` for concurrent builds.
 
 ---
 
@@ -42,6 +47,7 @@ All visual styles live in `skills/` (auto-discovered by [.agents/skills.json](.a
 
 - **Node.js 20+**
 - **FFmpeg & FFprobe** on `PATH`
+- **yt-dlp** on `PATH` *(optional — required only when ingesting URLs with `odin-vc.mjs ref`)*
 
 ---
 
@@ -54,11 +60,12 @@ node skills/odin-vc/scripts/odin-vc.mjs setup
 
 CLI commands:
 ```bash
+node skills/odin-vc/scripts/odin-vc.mjs ref    "<URL-or-mp4>" --slug "<ref-slug>"
 node skills/odin-vc/scripts/odin-vc.mjs sfx                               # Regenerate SFX/BGM into cache
 node skills/odin-vc/scripts/odin-vc.mjs tts    --project "./odin-vc-output/<slug>"
 node skills/odin-vc/scripts/odin-vc.mjs media  --project "./odin-vc-output/<slug>" --type image --id "hero" --query "..."
 node skills/odin-vc/scripts/odin-vc.mjs qa     --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60]
-node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60] [--draft]
+node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60] [--draft] [--master]
 ```
 
 ---

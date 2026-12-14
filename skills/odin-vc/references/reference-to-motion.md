@@ -1,69 +1,99 @@
-# Reference-to-Motion Translation Guide
+# Reference-to-Motion — Native Video Imitation & Style Learning Guide
 
-Turn any reverse-engineered reference (`work/<slug>/blueprint.draft.json`, `beatMap.json`, `contact-sheet.jpg`, `reverse-report.txt`) into a clean, style-agnostic Remotion composition without hardcoding one-off hacks.
+Turn any reference video (TikTok, Instagram Reels, YouTube Shorts, or local `.mp4`) into a clean OdinVC recreation or a permanently saved `/odin-vc-<style>` skill by combining **native multimodal video watching** with **deterministic FFmpeg telemetry**.
 
-## 1. Deconstruct Into 4 Orthogonal Layers
-Never copy a reference as a monolithic component. Split what you see in `contact-sheet.jpg` into four reusable layers:
+---
 
-1. **Style DNA (`StyleDnaPreset`):**
-   - `palette`: background, surface, primary, accent, text, glow, `auroraStops`.
-   - `typography`: display serif/sans pairing, weights, tracking.
-   - `camera`: perspective, sway, shake intensity, default velocity curve.
-   - `fx`: bloom intensity, blur-reveal radius, chromatic aberration, grain, vignette, flare color.
-2. **Temporal Spine (`BeatMap`):**
-   - Map every macro scene change to `sections[]` or `downbeats[]` from `beatMap.json`.
-   - Convert beat timestamps (seconds) to exact frames: `Math.round(timeSec * fps)`.
-   - Snap micro-accents (dropdown opens, verb swaps, flash hits, whip-pan apexes) to `beats[]`.
-3. **Camera Choreography (`cameraTrack: CameraKeyframe[]`):**
-   - Extract macro camera moves: slow push-in (`1.0x -> 1.06x`), 2.5D zoom-and-pan (`zoom: 1.7, x: -240, y: 120, focusDepth: 120`), rack-focus pull-through, or beat-synced whip-snap.
-   - Assign `easing` (`expoOut`, `expoInOut`, `cinematicPull`, `whipSnap`, `springDamped`) or exact cubic-bezier tuples per keyframe.
-4. **Scene Graph (`scenes[]`):**
-   - Map each beat interval to reusable primitives (`AuroraCanvas`, `CometTrail`, `KineticText`, `UISurface`, `SpeedRampClip`, `BlurReveal`, `AnamorphicFlare`) parameterized by the active `StyleDnaPreset`.
+## 1. Stage 0 — Ingest & Extract Deterministic Telemetry
 
-## 2. Preset Composition Over Duplication
-When a reference is 70% similar to an existing preset (e.g., `obsidian-aurora` or `cinema-anime-velocity`), compose it instead of cloning everything:
+Run the built-in `ref` command on any supported URL (`yt-dlp`) or local video file:
 
-```ts
-import { composeStyleDna } from '../presets';
-
-export const myRefStyle = composeStyleDna('obsidian-aurora', {
-  palette: {
-    primary: '#7C3AED',
-    accent: '#22D3EE',
-    auroraStops: ['#050510', '#4C1D95', '#06B6D4'],
-  },
-  camera: { defaultEasing: 'cinematicPull' },
-});
+```powershell
+node skills/odin-vc/scripts/odin-vc.mjs ref "<URL-or-local-mp4>" --slug "<ref-slug>"
 ```
 
-Only create a brand-new preset file in `src/presets/<slug>.ts` when the aesthetic will be reused across multiple videos.
+Useful optional flags:
+- `--out <dir>` — Custom output directory (defaults to `./odin-vc-refs/<slug>`).
+- `--cut-threshold <0.15..0.6>` — FFmpeg scene-change sensitivity (default `0.28`; lower for subtle/fast cuts, higher for camera shake).
+- `--max-height <px>` — Cap `ref.mp4` watch-copy height (default `720`) so native `read_file` loads quickly with full clarity and audio.
+- `--keep-original` — Also preserve the untouched downloaded source as `ref-source.mp4`.
 
-## 3. Literal Cloning vs. Technique Extraction
-- **Extract the craft, not the reference's specific scenery:** A reference might feature alley perspective rails, a bespoke torn-paper collage intro, or a branded HUD because *its* source shot had those elements. Never paste geometry-dependent artifacts onto unrelated footage.
-- **Ground every motif in the target shot:** Only place orbital rings, ribbons, or occluded lyrics where the target footage's actual silhouettes, hands, horizons, or negative space support them.
-- **Zero unrequested filler HUDs:** Do not add fake timestamps, music-name tickers, or watermarks unless the user or target style explicitly calls for them.
+Outputs created in `./odin-vc-refs/<ref-slug>/`:
+- `ref.mp4` — Clean H.264/AAC watch-ready reference video (audio + video intact).
+- `ref-summary.txt` — Token-compact overview (specs, cut cadence, BPM, shot list, silence windows).
+- `ref-telemetry.json` — Full structured metadata (`video`, `audio`, `cuts[]`, `silences[]`, `beats[]`, `bpm`).
+- `beatMap.json` — Clean beat/cut timeline (`bpm`, `fps`, `durationSec`, `beats[]`, `downbeats[]`, `cuts[]`) ready to import directly into a Remotion composition.
 
-## 4. Exact Audio Slice Alignment (`startFrom`)
-When the user specifies a starting timestamp in a track (e.g., `0:15` for a 60s edit):
-1. Slice the exact window before running beat/energy/lyric analysis so `beatMap.json` timestamps start at `0.0s` relative to the edit:
-   ```powershell
-   ffmpeg -y -ss 15 -t 60 -i public/media/music/track.mp3 work/<slug>/audio-slice.mp3
-   node scripts/averin.mjs beats work/<slug>/audio-slice.mp3 --out work/<slug>/beatMap.json
-   ```
-2. In Remotion, pass the exact frame offset to `<Audio>` so playback matches the analyzed slice frame-for-frame:
-   ```tsx
-   <Audio src={staticFile('media/music/track.mp3')} startFrom={15 * fps} volume={...} />
-   ```
+---
 
-## 5. Seamless Loop Architecture
-For infinitely loopable edits (e.g., `kiesio`-style social/anime edits):
-- **Direct opening:** Open straight into Shot 1's footage with zero throwaway title card or white-out fade that breaks the loop seam.
-- **Visual loop bridge:** Use `LoopBridgeTransition` (`src/mograph/KiesioGraphics.tsx`) across the final 10–18 frames to morph/bridge frame `N - 1` cleanly back into Shot 1 frame `0`.
-- **Click-free audio loop:** Apply a short `6–12` frame volume fade-in at frame `0` and fade-out into frame `N - 1` so looping audio never clicks or pops.
-- **QA the seam:** Export dedicated spot-check stills at frame `0`/`10` and `N - 4` and verify visual continuity side-by-side.
+## 2. Watch Natively & Deconstruct Into 4 Orthogonal Layers
 
-## 6. Motion Fidelity Checklist (1:1 Match Without Brittle Frames)
-- **Match velocity curves, not just start/end positions:** Premium edits get their feel from steep acceleration into long silky deceleration (`expoOut` / `cubic-bezier(0.16, 1, 0.3, 1)`), not linear interpolation.
-- **Bridge scenes with energy, not dead fades:** Use particle/comet trails, horizontal lens flares, depth-blur pull-throughs, or whip-pans so momentum carries across cuts.
-- **Keep timing declarative:** Define scene markers as named constants derived from `beatMap` or clean second/frame anchors so retiming for a different song or aspect ratio takes seconds.
-- **Verify against the reference:** Render a contact sheet with `node scripts/averin.mjs qa` and compare beat-for-beat framing, contrast, and hierarchy side-by-side against `work/<slug>/contact-sheet.jpg`.
+Read `ref-summary.txt` first, then **open `ref.mp4` directly with `read_file`** so you see the actual motion curves, easing weight, typography pops, transitions, and audio rhythm natively.
+
+Write `./odin-vc-refs/<ref-slug>/STYLE-BLUEPRINT.md` capturing four clean layers:
+
+### Layer 1 — Visual System & Palette
+- Aspect ratio (`9:16` vs `16:9`), FPS (`30` vs `60`), visual medium (2D vector, kinetic UI/mograph, cel 2D, stylized 3D, real footage + graphic overlays, or hybrid).
+- Exact palette roles: background/canvas, surface/card, primary ink, dominant accent, secondary highlight, shadow/contrast feel, grain/vignette presence.
+- Framing & safe zones: where the hero subject lives vs. where captions, titles, and callouts sit.
+
+### Layer 2 — Temporal & Audio Spine
+- Total runtime and **0–3s hook structure** (how the very first second grabs attention).
+- Cut density & rhythm (from `ref-telemetry.json` `cuts[]`): e.g. rapid `1.0–1.8s` hard cuts, beat-locked `2.0s` phrasing, or continuous camera flow.
+- Audio driver: spoken narration (words/sec, energy, pitch), music/BPM (`beatMap.json`), silence vacuums (`silences[]`), and exact SFX types anchored to visual events.
+
+### Layer 3 — Camera & Motion Grammar
+- How shots enter and exit: hard cuts, whip-pans, zoom punch-ins, smooth slow push-ins (`1.0x → 1.06x`), morphs, or mask wipes.
+- Velocity curve personality: steep `expoOut` deceleration, snappy spring overshoot, rigid stepped/posterized motion, or silky continuous glide.
+- Anticipation & settle behavior: do motions launch 2–3 frames before the beat/word? Do held frames stay alive with micro-drift?
+
+### Layer 4 — Typography & Packaging
+- Caption style: word-by-word pop, 1–3 word chunks, highlighted active keyword, stroke/shadow vs. bare editorial type, position on screen.
+- Non-caption graphics: arrows, counters, UI mockups, callout pills, progress bars, stickers, or zero HUD.
+
+### High-Fidelity 1-to-1 Imitation Laws (Learned From Production Audits)
+1. **Extract an 8-Frame Study Sheet for Complex Staging:** After watching `ref.mp4` natively, extract 6–8 crisp full-resolution keyframes at key staging moments (opening frame, impact/transition apex, mid-scene demos, ending) to inspect exact camera FOV, Z-depth layering, lighting contrast, and UI placement.
+2. **True 3D World Integration (Never "Sticker-Overlay" 2D Characters Over 3D Worlds):** Whenever a reference places a 2D cartoon/illustrated character *inside* a 3D environment (riding vehicles, occluded by handlebars or foreground flying debris, casting angled shadows on the ground, or interacting with camera DOF), render the character **inside the Three.js scene** as an alpha-tested high-DPI `THREE.CanvasTexture` cutout mesh (`alphaTest: 0.45`, `depthWrite: true`, `customDepthMaterial`, `castShadow: true`) instead of slapping a flat DOM overlay on top.
+3. **Real Optical `BokehPass` + `RoomEnvironment` PBR Over Flat CSS Blur:** When replicating 3D depth-of-field or cinematic miniature worlds, use Three.js `EffectComposer` + `RenderPass` + `BokehPass` (auto-focused to `camera.position.distanceTo(hero.position)`) + `RoomEnvironment` PMREM + procedural PBR textures (noise/grain/bump maps, sculpted rounded geometry) rather than uniform CSS `blur()` over untextured boxes.
+4. **True Per-Object Shutter Motion Blur (Subframe Accumulation):** Never smear a static street/background with a full-screen CSS directional blur when only a moving subject is fast. Use deterministic multi-subframe WebGL accumulation (`N = 5–7` fractional subframes averaged across `[frame - span/2, frame + span/2]` with `globalAlpha = 1 / (k + 1)`) so static scenery stays 100% razor sharp while fast actors generate physically accurate film-shutter streaks.
+
+---
+
+## 3. Imitate the Craft, Not the Literal Scenery
+
+- **Extract reusable style rules, never hardcoded reference content:** If a reference has a specific brand logo, watermark, or scenery unique to its subject, do not paste it blindly onto a new topic. Replicate the *composition hierarchy, pacing, typography feel, color contrast, camera velocity, and audio energy*.
+- **Match the timeline driver:**
+  - If the reference is narrated → drive OdinVC from `script.json` + `odin-vc.mjs tts` (`timing-summary.txt`, `wordFrame30`), matching the reference's word pace (~2.5–3.2 words/sec for Reels) and vocal energy (`rate`/`pitch`).
+  - If the reference is music/beat-driven → set `provider: "silent"` in `timing.json`, supply `bgm.mp3`, and drive cuts/animations from `beatMap.json` (`Math.round(timeSec * fps)`).
+  - If the reference edits real video clips → follow `/video-editor` + `<OffthreadVideo>` with the matched cut cadence and motion graphics layer (`/video-motion-graphics`).
+- **Choose the right engine or blend cleanly:**
+  - 2D vector / diagram / kinetic typography / UI → `/video-motion-graphics` or `/odin-vc-vector`.
+  - Character storytelling → `/odin-vc-storybook` (2D cel) or `/odin-vc-story3d` (fast-cut 3D diorama).
+  - Hardware / mechanical cutaway → `/odin-vc-pixel3d`.
+  - Volumetric 3D journey → `/odin-vc-pixar3d`.
+  - Real footage + trendy edits/overlays → `/video-editor` + `/video-motion-graphics`.
+
+---
+
+## 4. Closed-Loop Native Verification (Output vs. Reference)
+
+Static contact sheets catch broken frames, **native video watching catches bad motion**:
+1. Run `node skills/odin-vc/scripts/odin-vc.mjs qa --project "./odin-vc-output/<slug>"` and inspect `qa-frames/sheet-*.jpg` to confirm zero layout/text/TypeScript/sync defects.
+2. Render a draft (`--draft`) or final MP4 via `odin-vc.mjs render`.
+3. **Open `output.mp4` natively with `read_file`** and compare it directly against `ref.mp4` on five checks:
+   - Does the `0–3s` hook hit with the same energy and clarity?
+   - Do transitions and easing curves *feel* like the reference (not stiff/linear)?
+   - Are captions/titles instantly readable at mobile size and clear of `9:16` UI margins?
+   - Do visual beats and SFX land dead-on vocal stress or musical hits?
+   - Does the ending resolve cleanly (or loop without an audio click)?
+4. If anything feels sluggish, crowded, or off-rhythm, tighten `Video.tsx` and re-render before delivering.
+
+---
+
+## 5. Graduating a Learned Style Into `/odin-vc-<style>`
+
+When the user wants OdinVC to **permanently remember** a studied reference style so future prompts can invoke `/odin-vc-<style>` or `@<style>`:
+
+1. **Reusable Core Primitives (only if needed):** Add real, typed, compiling modules under `skills/odin-vc/runtime-template/src/core/` and export them from `core/index.ts`.
+2. **Engine/Style Reference Doc:** Write `skills/odin-vc/references/<style>.md` capturing the exact visual invariants, palette rules, typography/caption rules, camera/motion grammar, audio rules, and render flags. Add a row to `skills/odin-vc/SKILL.md`.
+3. **Lean Slash-Command Wrapper:** Create `skills/odin-vc-<style>/SKILL.md` (`name: odin-vc-<style>`, trigger description naming `/odin-vc-<style>` and `@<style>`) pointing to `../odin-vc/references/<style>.md` and `skills/odin-vc/scripts/odin-vc.mjs`. `.agents/skills.json` auto-discovers it immediately.

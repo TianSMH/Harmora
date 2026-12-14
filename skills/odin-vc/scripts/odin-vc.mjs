@@ -13,11 +13,12 @@ Usage:
 
 Commands:
   setup     Install/sync the cached Remotion runtime, Chromium, & audio assets
+  ref       Ingest a reference video/URL (yt-dlp + FFmpeg cuts/beats) for native video watching
   sfx       Regenerate all 26 DSP foley WAVs & 3 mood stems into runtime cache
   media     Fetch images, video clips, or commentary from the web
   tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
   qa        Run tsc, audio sync checks, and export keyframe JPEGs, bridge strips & contact sheets
-  render    Render final H.264/AAC MP4 (16:9 or 9:16, 30/60fps, --draft)
+  render    Render final H.264/AAC MP4 (16:9 or 9:16, 30/60fps, --draft, --master)
 `);
 }
 
@@ -56,7 +57,7 @@ if (command === "sfx") {
   process.exit(0);
 }
 
-const allowed = new Set(["media", "tts", "qa", "render"]);
+const allowed = new Set(["ref", "media", "tts", "qa", "render"]);
 if (!allowed.has(command)) {
   console.error(`[odin-vc] Unknown command: ${command}`);
   printUsage();
@@ -65,7 +66,7 @@ if (!allowed.has(command)) {
 
 const runtimeDir = ensureRuntime({
   cacheDir: parseFlagValue(rest, "--cache-dir"),
-  skipBrowser: command === "tts" || command === "media",
+  skipBrowser: command === "ref" || command === "tts" || command === "media",
   quiet: true,
 });
 

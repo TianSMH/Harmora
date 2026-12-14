@@ -1,0 +1,79 @@
+# Video Editor & Creative Direction Guide
+
+OdinVC is both a **video generator** and a **frame-accurate video editor**. Use this guide whenever cutting real footage/clips, combining clips with motion graphics or 3D scenes, directing freestyle edits without a rigid 5-scene template, or polishing pacing and sound design.
+
+---
+
+## 1. The 3 Timeline Drivers
+
+Choose whichever backbone fits the project (you can also mix them):
+
+### A. Narration-Driven (Explainers & Story Reels)
+- Write `script.json` with per-scene `"rate"` (`"+10%".."+20%"`) and `"pitch"` (`"+0Hz".."+4Hz"`).
+- Run `node skills/odin-vc/scripts/odin-vc.mjs tts --project "./odin-vc-output/<slug>"`.
+- Anchor cuts, zooms, B-roll swaps, and graphics to `sceneBounds30(timing, idx)` and `wordFrame30(timing, sceneIdx, /keyword/i)`.
+
+### B. Music / Beat-Driven (Trendy Reels, Edits, Silent-First Visuals)
+- Extract exact beats/BPM from any music track or reference video via:
+  ```powershell
+  node skills/odin-vc/scripts/odin-vc.mjs ref "<audio-or-video-path>" --slug "<slug>"
+  ```
+- Place your track at `./odin-vc-output/<slug>/bgm.mp3`, set `"provider": "silent"` in `timing.json`, and snap macro cuts to `beatMap.json` `downbeats[]` and micro hits to `beats[]` (`Math.round(timeSec * fps)`).
+- If starting mid-track (e.g. `0:15` into a song), slice cleanly first with FFmpeg (`ffmpeg -y -ss 15 -t 30 -i song.mp3 bgm.mp3`) so frame `0` aligns cleanly with `beatMap.json`.
+
+### C. Footage-Driven (Real Video Editing & Hybrid Reels)
+- Place source clips in `./odin-vc-output/<slug>/media/` (automatically copied to `public/slots/<slug>/media/` on `qa`/`render`).
+- Watch raw clips natively with `read_file` when choosing the best moments, facial reactions, or action beats.
+- Edit deterministically in `Video.tsx` using `<Sequence from={...} durationInFrames={...} premountFor={15}>` + `<OffthreadVideo src={resolveProjectAsset(timing, "media/clip.mp4")} startFrom={...} playbackRate={...} />`.
+- Layer `/video-motion-graphics` captions, callouts, punch-in zooms, and UI cards directly over the clips.
+
+---
+
+## 2. Human Editor's Pacing & Cutting Craft Laws
+
+1. **Win the First 2 Seconds (`0–3s` Hook):**
+   Open straight into motion, contrast, or visual intrigue. Never waste frame 0 on a slow fade-in from black or a generic title slide.
+2. **2–3 Frame Pre-Beat Anticipation (`66–100ms` at 30fps):**
+   Launch whip-pans, zoom punches, flash lifts, and panel reveals **2–3 frames ahead** of a vocal emphasis word or bass transient so peak velocity / lock-in lands dead-on the beat rather than feeling late.
+3. **Pre-Drop Silence Vacuum (`150–250ms`):**
+   Before a major visual reveal or chorus drop, dip the audio and hold a tight visual beat (e.g. narrow framing, crisp pause, or brief dark/bright breath) so the release hits with real weight.
+4. **Rhythmic Contrast Beats Nonstop Speed:**
+   Constant fast cuts cause viewer fatigue; constant slow shots drag. Pair a rapid 3–4 beat cut run (`0.8–1.8s` per shot) with a deliberate `2–3s` slow glide or breathing beat so energy feels earned.
+5. **Match-Action & Momentum Continuity:**
+   When cutting between two clips or scenes, cut *during* movement (a turn, hand motion, zoom direction, camera pan continuing the same direction) rather than waiting for motion to stop.
+6. **Respect the Frame (Zero Clutter):**
+   Let strong footage breathe. Place titles, captions, or graphics in clean negative-space pockets — never slap unrequested fake HUDs, tickers, or boxy frames over good shots.
+7. **Intentional Endings & Seamless Loops:**
+   - *Standard Reel/Explainer:* Land cleanly on a decisive final visual beat + audio resolve (`~1s` tail).
+   - *Seamless Loop:* Open directly on Shot 1 with zero intro card, visually bridge the final `8–15` frames back toward frame `0`, and add a short `6–10` frame audio fade-in at frame `0` + fade-out at frame `N - 1` so looping never clicks.
+
+---
+
+## 3. Real-Footage Editing Techniques in Remotion
+
+- **Punch-In Jump Cuts (Talking-Head / Commentary):** Alternate cleanly between `scale(1.0)` and `scale(1.12)` on phrase boundaries (with `transformOrigin` anchored near the speaker's eyes) to hide dead air and sustain momentum.
+- **Speed Ramps:** Use two contiguous `<Sequence>` segments of the same `<OffthreadVideo>` — e.g. a fast `2.2x` burst (`playbackRate={2.2}`) leading into a `0.45x` slow-mo beat-drop hold (`playbackRate={0.45}`) with `startFrom` advancing cleanly across the splice frame. *(For ultra-smooth slow-mo on 24/30fps footage, optionally pre-interpolate the clip to 60fps via FFmpeg `minterpolate`.)*
+- **Clean Cut Transitions:** Prefer hard beat cuts (80% of edits), brief `3–5` frame exposure/flash lifts, directional whip-pans with `<VelocityBlur>`, or clean `clipPath` wipes over cheesy stock dissolves.
+- **Keep Original Clip Audio or Mute Cleanly:** Pass `muted` on B-roll `<OffthreadVideo>` layers so they don't clash with narration/BGM; for A-roll talking clips, keep audio enabled and duck BGM cleanly underneath.
+
+---
+
+## 4. Sound Design, SFX Restraint & Mastering
+
+- **Sound is half the motion:** Pair physical visual moves (whip-pans, card pops, text snaps, impacts) with OdinVC's 26 DSP foley WAVs (`whoosh`, `pop`, `click`, `snap`, `impact`, `chime`, etc.) or project-local WAVs via `AudioMix` `sfxCues`.
+- **Exercise restraint:** Never spam whooshes on every cut. On calm, dreamy, or minimalist editorial edits, let voice phrasing, natural room tone, and music carry the rhythm — reserve SFX strictly for physical transitions and key emphasis beats.
+- **Voice clarity & headroom:** `AudioMix` automatically ducks BGM under spoken words. Always check `render.ts`'s automatic post-render `ffprobe` + `volumedetect` verification (`max_volume <= -0.5 dB`, zero clipping).
+- **One-flag EBU R128 mastering:** Pass `--master` to `odin-vc.mjs render` when publishing to TikTok/IG/YouTube to run a clean `loudnorm=I=-14:TP=-1.0:LRA=11` audio mastering pass (stream-copying video with zero re-encode loss):
+  ```powershell
+  node skills/odin-vc/scripts/odin-vc.mjs render --project "./odin-vc-output/<slug>" --master
+  ```
+
+---
+
+## 5. Self-Critique Before Delivery
+
+After `qa` passes and `render` completes, **watch `output.mp4` natively via `read_file`** and check:
+1. Does the first `2` seconds hook immediately?
+2. Did we break predictable rhythm at least once (a pause, speed shift, or tonal turn)?
+3. Are cuts, zoom punches, and SFX tight to the beat/voice — never visibly late?
+4. Is audio balanced cleanly with zero clipping and clean endings?

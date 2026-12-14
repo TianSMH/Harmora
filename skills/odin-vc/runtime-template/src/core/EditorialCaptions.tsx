@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { createTikTokStyleCaptions, type Caption } from "@remotion/captions";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 import { useCinemaMode } from "./CinemaCanvas";
+import { loadOdinFonts } from "./fonts";
 import { SWISS_GRID, SWISS_TYPE, getPalette } from "./tokens";
 import type { TimingData } from "./types";
 
@@ -29,6 +30,7 @@ export const EditorialCaptions = ({
   combineMs = 2000,
   cinema,
 }: EditorialCaptionsProps) => {
+  loadOdinFonts();
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const inCinemaContext = useCinemaMode();

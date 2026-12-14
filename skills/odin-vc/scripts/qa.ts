@@ -158,11 +158,11 @@ async function main() {
     );
   }
 
-  const minDurMs = isSilent ? 20_000 : 35_000;
+  const minDurMs = 10_000;
   if (actualDurationMs < minDurMs) {
     warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s is shorter than ${(minDurMs / 1000).toFixed(0)}s.`);
-  } else if (actualDurationMs > 85_000) {
-    warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s exceeds 85s.`);
+  } else if (actualDurationMs > 90_000) {
+    warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s exceeds 90s.`);
   }
 
   const audioSyncPassed = issues.length === 0;
@@ -379,7 +379,15 @@ async function main() {
 
       exportedFrames.sort((a, b) => a.frame - b.frame || a.label.localeCompare(b.label));
 
-      // Stitch token-efficient QA contact sheets (2-3 sheets cover all scenes + bridges + outro)
+      // Stitch token-efficient aspect-aware QA contact sheets (2-3 sheets cover all scenes + bridges + outro)
+      const isPortrait = timing.height > timing.width;
+      const isSquare = timing.width === timing.height;
+      const sceneTileW = isPortrait ? 360 : isSquare ? 540 : 640;
+      const sceneTileH = isPortrait ? 640 : isSquare ? 540 : 360;
+      const bridgeCols = isPortrait ? 3 : 2;
+      const bridgeTileW = isPortrait ? 480 : isSquare ? 640 : 960;
+      const bridgeTileH = isPortrait ? 854 : isSquare ? 640 : 540;
+
       const sceneStills = stillJobs.filter((j) => j.label !== "99-outro-end");
       for (let chunkIdx = 0; chunkIdx < sceneStills.length; chunkIdx += 9) {
         const chunk = sceneStills.slice(chunkIdx, chunkIdx + 9);
@@ -389,8 +397,8 @@ async function main() {
         stitchContactSheet(
           chunk.map((c) => c.outPath),
           3,
-          640,
-          360,
+          sceneTileW,
+          sceneTileH,
           sheetPath
         );
         exportedSheets.push({
@@ -410,9 +418,9 @@ async function main() {
         const bridgeSheetPath = path.join(qaFramesDir, "sheet-bridges.jpg");
         stitchContactSheet(
           bridgeAndOutro.map((item) => item.path),
-          2,
-          960,
-          540,
+          bridgeCols,
+          bridgeTileW,
+          bridgeTileH,
           bridgeSheetPath
         );
         exportedSheets.push({
