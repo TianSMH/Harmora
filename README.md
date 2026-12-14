@@ -8,26 +8,17 @@ OdinVC is a portable AI agent skill suite ([skills/odin-vc/SKILL.md](skills/odin
 
 ---
 
-## Specialist Skills & Saved Styles
+## Core Skills (Style-Agnostic Studio)
 
-All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)):
+All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)). OdinVC intentionally ships **without hardcoded visual style presets** so every creator can direct freely from scratch or teach OdinVC **their own** reusable `/odin-vc-<style>` skills via `/reference-to-motion`:
 
-### Specialist Skills (Imitation, Motion Graphics & Editing)
 | Skill | Slash Command | Purpose |
 | :--- | :--- | :--- |
+| **OdinVC Orchestrator** | `/odin-vc` | Full Stage 0–5 video generator & editor pipeline tying scripting, voice, SFX, visuals, QA, and mastered rendering together |
 | **Script & Storyboard Lab** | `/odin-vc-script` | S.C.R.I.P.T. Method: flexible brief, 10 hooks across 6 styles, 4-column production storyboard (`STORYBOARD.md`), 5–8s pattern interrupts, 3-Pass web Fact Check (`FACT-CHECK.md`), and local hook swipe file |
-| **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, inspect `ref.mp4` (native video playback on video-capable models, or FFmpeg-extracted keyframes on image-only models), extract Style DNA + cuts/beats, recreate the style, and graduate it into `/odin-vc-<style>` |
+| **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, inspect `ref.mp4` (native video playback or FFmpeg Look-Dev strips), extract Style DNA + cuts/beats + causal mechanics, recreate the style, and graduate your own custom `/odin-vc-<style>` |
 | **Video Motion Graphics** | `/video-motion-graphics` | Customizable 2D/2.5D Remotion motion graphics: kinetic typography, trendy `9:16` Reel captions, animated UI cards, charts, callouts, masks, and graphic overlays |
-| **Video Editor** | `/video-editor` | Footage cutting (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX restraint, seamless loops, and `--master` loudnorm |
-
-### Saved Visual Engine Styles (`/odin-vc-<style>` & `@style`)
-| Style | Slash Command | `@Tag` | Engine & Default Spec |
-| :--- | :--- | :--- | :--- |
-| **2D Cinema Vector** | `/odin-vc-vector` | `@vector` | `CinemaCanvas` · `1920×1080 @ 30fps` · ~60s narrated Kurzgesagt-inspired vector worlds |
-| **2D Storybook Cel** | `/odin-vc-storybook` | `@storybook` | `StorybookCanvas` · `1920×1080 @ 30fps` · ~60s lineless cel-shaded characters |
-| **3D Pixar Flythrough** | `/odin-vc-pixar3d` | `@pixar3d` | `Cinema3DStage` · `1920×1080 @ 30fps` · ~60s volumetric Three.js flythrough with ACES bloom |
-| **Pixel 3D Mechanical** | `/odin-vc-pixel3d` | `@pixel3d` | `Pixel3DStage` · `1080×1920 @ 60fps` · `30s` silent-first `120 BPM`, `270×480` 4× pixel pass, X-ray HUD |
-| **3D Story Diorama** | `/odin-vc-story3d` | `@story3d` | `Story3DStage` · `1080×1920 @ 30fps` · fast-cut cel-outlined 3D dioramas, cutaways, full-bodied 3D characters & `.glb` PBR rigs |
+| **Video Editor** | `/video-editor` | Footage cutting (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, 3-pillar SFX mixing, seamless loops, and `--master` loudnorm |
 
 ---
 
@@ -37,7 +28,7 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 
 - **Reference-Video Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a clean `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps). Video-capable models (e.g., Gemini) can watch `ref.mp4` natively, while image-only models (e.g., Claude) inspect FFmpeg-extracted keyframe screenshots/contact sheets alongside the same telemetry.
 - **Generator + Video Editor on One Timeline**: Supports narration-driven (`tts`), music/beat-driven (`beatMap.json`), and footage-driven (`<OffthreadVideo>` clips in `media/`) workflows seamlessly.
-- **Five Modular Visual Engines + Look-Dev v3 3D Stack (`@odin/core`)**: `CinemaCanvas`, `StorybookEngine`, `Cinema3DStage`, `Pixel3DStage`, `Story3DStage`, plus **`LookDev3D` + `HeroRigIK`** (`GTAOPass` Ground-Truth Ambient Occlusion, `UnrealBloomPass` HDR glow, `ACESFilmic`, procedural Albedo+Bump PBR textures, hair-thin ink outlines, 2-Bone Analytical IK arm rigging, GLSL animated water & electric plasma shaders, and deterministic `integrateAngularVelocity` causal physics).
+- **Style-Agnostic 2D/3D Building Blocks + Look-Dev v3 (`@odin/core`)**: Reusable primitives (`LookDev3D` with `GTAOPass` Ground-Truth Ambient Occlusion, `UnrealBloomPass` HDR glow, `ACESFilmic`, procedural Albedo+Bump PBR textures, hair-thin ink outlines, 2-Bone Analytical IK `HeroRigIK`, GLSL animated water & electric plasma shaders, deterministic `integrateAngularVelocity` causal physics, plus 2D vector/cel canvases and Three.js stages) — ready to assemble into any custom aesthetic without forcing fixed style presets.
 - **Personal Local Voice Cloning & Studio Humanizer (`voice` + `--provider f5tts`)**: Clone your own narrator voice locally for free from one clean `8–11s` clip (`odin-vc.mjs voice add`) using `F5-TTS` on CUDA + `faster-whisper` word alignment (4 GB VRAM-safe), then automatically polish every line through a **Spotify Pedalboard** Waveform-style studio humanizer (`studio-humanizer.py`) and optional per-scene physical acoustic environments (`underwater`, `cavern`, `phone`, `walkie-talkie`, `behind-wall`, `helmet`, `stadium`, `megaphone`).
 - **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) or local `f5tts` personal voice cloning, with per-scene `"rate"`/`"pitch"` overrides, broadcast vocal EQ/compression mastering, punctuation restoration, trailing silence trimming, and `timing-summary.txt`.
 - **3-Pillar Hybrid SFX Engine & Apex-Sync (`sfx` + `sfx make` + `sfx fetch` + `hitAtFrame`)**: Combines (1) a curated **36-sound offline real-foley vault** (`vault/*`, with `earshot` MIT film-bank transitions), (2) **on-demand Openverse CC0 real foley** (`sfx fetch "<query>"`, 5M+ Freesound recordings, zero API key, anti-junk filter, permanent cache), (3) **CPU-only `earshot` precision SFX synthesis** (`sfx make "<prompt>"` / `--id --dur --apex --pitch` across 922 designs), and **automatic peak-RMS `apexMs` / `hitAtFrame` alignment** in `AudioMix` so every whoosh, riser, and impact lands dead-on frame `0ms`.

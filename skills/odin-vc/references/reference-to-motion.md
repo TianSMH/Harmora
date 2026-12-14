@@ -68,11 +68,10 @@ Write `./odin-vc-refs/<ref-slug>/STYLE-BLUEPRINT.md` capturing four clean layers
   - If the reference is narrated → drive OdinVC from `script.json` + `odin-vc.mjs tts` (`timing-summary.txt`, `wordFrame30`), matching the reference's word pace (~2.5–3.2 words/sec for Reels) and vocal energy (`rate`/`pitch`).
   - If the reference is music/beat-driven → set `provider: "silent"` in `timing.json`, supply `bgm.mp3`, and drive cuts/animations from `beatMap.json` (`Math.round(timeSec * fps)`).
   - If the reference edits real video clips → follow `/video-editor` + `<OffthreadVideo>` with the matched cut cadence and motion graphics layer (`/video-motion-graphics`).
-- **Choose the right engine or blend cleanly:**
-  - 2D vector / diagram / kinetic typography / UI → `/video-motion-graphics` or `/odin-vc-vector`.
-  - Character storytelling → `/odin-vc-storybook` (2D cel) or `/odin-vc-story3d` (fast-cut 3D diorama).
-  - Hardware / mechanical cutaway → `/odin-vc-pixel3d`.
-  - Volumetric 3D journey → `/odin-vc-pixar3d`.
+- **Choose the right `@odin/core` building blocks or blend cleanly:**
+  - 2D vector / diagram / kinetic typography / UI → `/video-motion-graphics` + `CinemaCanvas` / `morphPolygons`.
+  - 2D character storytelling → `StorybookCanvas` / `CelSphere` / `CartoonFace`.
+  - Stylized 3D storytelling, cutaways & causal mechanics → `LookDev3D` (`GTAOPass` + `UnrealBloomPass` + `ACESFilmic` + GLSL shaders + `integrateAngularVelocity`) + `HeroRigIK` (2-bone IK) + `Story3DStage` / `Cinema3DStage` / `Pixel3DStage`.
   - Real footage + trendy edits/overlays → `/video-editor` + `/video-motion-graphics`.
 
 ---

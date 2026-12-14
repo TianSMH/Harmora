@@ -27,7 +27,7 @@ Watch a reference video **natively** (visuals + audio via `read_file`), pair wha
 3. **Write `./odin-vc-refs/<ref-slug>/STYLE-BLUEPRINT.md`:**
    - Capture the 4 layers: **Visual System**, **Temporal & Audio Spine**, **Camera & Motion Grammar**, and **Typography & Packaging** — separating reusable style craft from reference-specific scenery.
 4. **Build in OdinVC:**
-   - Choose the best fit: one of OdinVC's 5 visual engines, custom 2D/2.5D motion graphics (`/video-motion-graphics`), footage editing (`/video-editor`), or a hybrid.
+   - Choose the right `@odin/core` building blocks (2D/2.5D motion graphics via `/video-motion-graphics`, Look-Dev v3 Three.js + `HeroRigIK` + GLSL shaders, real footage editing via `/video-editor`, or a hybrid) — or graduate your learned look into your own `/odin-vc-<style>` skill.
    - Lock cuts, camera moves, captions, and SFX to `timing-summary.txt` or `beatMap.json`.
 5. **Closed-loop native QA:**
    - Run `odin-vc.mjs qa` (check `tsc`, audio sync, and contact sheets) and `odin-vc.mjs render`.

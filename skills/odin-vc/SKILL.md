@@ -2,12 +2,13 @@
 name: odin-vc
 description: >
   Generate or edit 30–60s trendy Reels, Shorts, and explainers (16:9 or 9:16)
-  from any topic, footage, local file, or reference video URL — combining native
-  reference video imitation (/reference-to-motion), custom 2D/2.5D motion graphics
-  (/video-motion-graphics), footage & beat editing (/video-editor), and 5 visual
-  engines (@vector, @storybook, @pixar3d, @pixel3d, @story3d) with local personal
-  voice cloning (F5-TTS) or Edge TTS prosody, transparent captions, a 36-sound offline
-  real-foley SFX vault + multi-layer mixing, and mood-synced audio.
+  from any topic, script, footage, or reference video URL — combining the
+  S.C.R.I.P.T. storyboarding & 3-Pass Fact Check lab (/odin-vc-script), native
+  reference imitation (/reference-to-motion), custom 2D/2.5D motion graphics
+  (/video-motion-graphics), footage & beat editing (/video-editor), and a
+  style-agnostic 2D/3D @odin/core toolbox (LookDev3D GTAO/Bloom/GLSL/IK,
+  HeroRigIK) with local personal voice cloning (F5-TTS) or Edge TTS prosody,
+  transparent captions, a 3-pillar hybrid SFX engine, and mood-synced audio.
 ---
 
 # OdinVC — Video Generator & Editor Skill (v5.1)
@@ -25,15 +26,16 @@ Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--for
 | **Video Motion Graphics** | `/video-motion-graphics` | Bespoke 2D/2.5D Reels, kinetic typography, Reel captions, animated UI/charts, masks, and overlays on footage | `references/video-motion-graphics.md` |
 | **Video Editor & Pacing** | `/video-editor` | Cutting real video clips (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX, mastering | `references/video-editor.md` |
 
-## 2. Visual Engines (Read Only Its Reference)
+## 2. Style-Agnostic `@odin/core` Toolbox (Zero Hardcoded Presets)
 
-| Visual Style | Slash Command / `@Tag` | Use When | Reference to Read |
-| :--- | :--- | :--- | :--- |
-| **2D Cinema Vector** | `/odin-vc-vector` · `@vector` | Concepts, protocols, physics diagrams (`<CinemaCanvas>`, `morphPolygons`) | `references/motion-system.md` |
-| **2D Storybook Cel** | `/odin-vc-storybook` · `@storybook` | Cute mascot biology/characters (`StorybookCanvas`, `CelSphere`, `CartoonFace`) | `references/storybook.md` |
-| **3D Pixar Flythrough** | `/odin-vc-pixar3d` · `@pixar3d` | Flagship volumetric 3D camera journeys (`Cinema3DStage`, `ActModule`, Three.js) | `references/cinema-3d.md` |
-| **Pixel 3D Mechanical** | `/odin-vc-pixel3d` · `@pixel3d` | 30s 9:16 60fps silent-first pixelated 3D cutaways (`Pixel3DStage`, 4-band toon, X-ray HUD) | `references/pixel-3d.md` |
-| **3D Story Diorama** | `/odin-vc-story3d` · `@story3d` | Cel/PBR 3D story Reels (`Story3DStage`, `LookDev3D` GTAO/Bloom/GLSL/IK, `HeroRigIK`, X-ray cutaways, causal physics) | `references/story-3d.md` |
+OdinVC ships with **zero forced preset visual styles** — direct freely from scratch in any 2D, 2.5D, or 3D aesthetic, or learn & graduate your own personal `/odin-vc-<style>` from any reference via `/reference-to-motion`. Load only the technical reference you need:
+
+| Toolbox Layer | Core Primitives (`@odin/core`) | Technical Reference |
+| :--- | :--- | :--- |
+| **3D Look-Dev v3 & IK** | `LookDev3D` (`GTAOPass`, `UnrealBloomPass`, `ACESFilmic`, PBR Albedo+Bump, GLSL water/electric shaders, `integrateAngularVelocity`), `HeroRigIK` (2-Bone IK), `Story3DStage` | `references/story-3d.md` |
+| **3D Volumetric / Cutaway** | `Cinema3DStage`, `Pixel3DStage`, `ActModule`, Fresnel & ghost-shell shaders | `references/cinema-3d.md`, `references/pixel-3d.md` |
+| **2D Vector & Character Cel** | `CinemaCanvas`, `CameraRig`, `morphPolygons`, `StorybookCanvas`, `CelSphere`, `CartoonFace` | `references/motion-system.md`, `references/storybook.md` |
+| **Voice & Studio Humanizer** | Local `F5-TTS` voice cloning + Pedalboard humanizer + 10 acoustic environments + Edge TTS | `references/voices.md` |
 
 *(Engineering guardrails for all compositions live in `references/remotion-standards.md`.)*
 
@@ -84,7 +86,7 @@ node skills/odin-vc/scripts/odin-vc.mjs media --project "./odin-vc-output/<slug>
 
 ## Stage 3 — Compose (`Video.tsx`)
 
-- Import from `@odin/core` according to your chosen engine (`motion-system.md`, `storybook.md`, `cinema-3d.md`, `pixel-3d.md`, `story-3d.md`) or specialist skill (`video-motion-graphics.md`, `video-editor.md`).
+- Import from `@odin/core` according to your chosen visual direction (`video-motion-graphics.md`, `video-editor.md`, `story-3d.md`, `cinema-3d.md`, `motion-system.md`, `storybook.md`, or your own graduated `/odin-vc-<style>`).
 - Place `wordFrame30(timing, sceneIdx, /keyword/i)` or `beatMap.json` triggers on vocal stress / musical hits and pair them with `AudioMix` (`moodSegments` or custom `bgm.mp3` + `sfxCues`, using `hitAtFrame` for 0ms apex-sync, plus `odin-vc.mjs sfx make` / `sfx fetch` when a scene needs custom precision or real CC0 foley).
 - Use transparent captions (`<EditorialCaptions timing={timing} cinema={true} />`) or custom Reel typography clear of `9:16` safe zones, with zero `backdropFilter` or full-screen SVG `<feGaussianBlur>`.
 
