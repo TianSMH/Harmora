@@ -10,7 +10,7 @@ description: >
   real-foley SFX vault + multi-layer mixing, and mood-synced audio.
 ---
 
-# OdinVC — Video Generator & Editor Skill (v5.0)
+# OdinVC — Video Generator & Editor Skill (v5.1)
 
 Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--format 9:16`, `--no-hw`, `--draft`, `--master` supported) in `./odin-vc-output/<slug>/` using Remotion + 100% TypeScript / Node.js.
 
@@ -20,6 +20,7 @@ Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--for
 
 | Capability | Slash Command | Use When | Reference to Read |
 | :--- | :--- | :--- | :--- |
+| **Script & Storyboard Lab** | `/odin-vc-script` | S.C.R.I.P.T. Method: flexible brief, 10 hooks (6 styles), 4-column storyboard, 5–8s retention interrupts, 3-Pass web Fact Check | `references/script-formulas.md` |
 | **Watch & Imitate Reference** | `/reference-to-motion` | Replicating/learning any TikTok, IG Reel, Short, or `.mp4` via `odin-vc.mjs ref` + native `read_file` watching | `references/reference-to-motion.md` |
 | **Video Motion Graphics** | `/video-motion-graphics` | Bespoke 2D/2.5D Reels, kinetic typography, Reel captions, animated UI/charts, masks, and overlays on footage | `references/video-motion-graphics.md` |
 | **Video Editor & Pacing** | `/video-editor` | Cutting real video clips (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX, mastering | `references/video-editor.md` |
@@ -59,7 +60,7 @@ node skills/odin-vc/scripts/odin-vc.mjs ref "<URL-or-local-mp4>" --slug "<ref-sl
 ## Stage 1 — Plan & Timeline Driver
 
 Pick the right timeline driver for the request:
-- **Narration-driven (explainers / story Reels):** Write `./odin-vc-output/<slug>/script.json` (5–6 scenes, ~145–175 words for ~60s, or shorter for 30s Reels; see `references/script-formulas.md`). Add per-scene `"rate"` (`"+10%"`..`"+20%"`) and `"pitch"` (`"+0Hz"`..`"+4Hz"`). **Punctuation hygiene:** NEVER use em-dashes (`—`) or en-dashes (`–`); use commas (`,`) or periods (`.`).
+- **Narration-driven (explainers / story Reels):** Follow `references/script-formulas.md` (**S.C.R.I.P.T. Method**): lock the flexible brief + pitch hooks (Top 3 ranked), build the 4-column `STORYBOARD.md` with 5–8s pattern interrupts + spoken one-breath polish, run the **3-Pass `search_web` Fact Check** (`FACT-CHECK.md`) whenever real facts/dates/stats/brands appear, then write `./odin-vc-output/<slug>/script.json` with per-scene `"delivery"` / `"environment"` (or `"rate"` / `"pitch"`). **Punctuation hygiene:** NEVER use em-dashes (`—`) or en-dashes (`–`); use commas (`,`) or periods (`.`).
 - **Music/Beat-driven or Footage-driven (trendy Reels / video editing):** Follow `references/video-editor.md` using `provider: "silent"` + `bgm.mp3` + `beatMap.json` and/or real clips in `./odin-vc-output/<slug>/media/`.
 
 **Checkpoint:** Unless `--auto` / one-shot was requested, present the scene/edit plan table and wait for user approval before Stage 2.

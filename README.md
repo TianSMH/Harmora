@@ -15,6 +15,7 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 ### Specialist Skills (Imitation, Motion Graphics & Editing)
 | Skill | Slash Command | Purpose |
 | :--- | :--- | :--- |
+| **Script & Storyboard Lab** | `/odin-vc-script` | S.C.R.I.P.T. Method: flexible brief, 10 hooks across 6 styles, 4-column production storyboard (`STORYBOARD.md`), 5–8s pattern interrupts, 3-Pass web Fact Check (`FACT-CHECK.md`), and local hook swipe file |
 | **Reference → Motion** | `/reference-to-motion` | Ingest any TikTok/IG/YT link via `odin-vc.mjs ref`, inspect `ref.mp4` (native video playback on video-capable models, or FFmpeg-extracted keyframes on image-only models), extract Style DNA + cuts/beats, recreate the style, and graduate it into `/odin-vc-<style>` |
 | **Video Motion Graphics** | `/video-motion-graphics` | Customizable 2D/2.5D Remotion motion graphics: kinetic typography, trendy `9:16` Reel captions, animated UI cards, charts, callouts, masks, and graphic overlays |
 | **Video Editor** | `/video-editor` | Footage cutting (`<OffthreadVideo>`), beat sync, speed ramps, freestyle pacing, silence vacuums, SFX restraint, seamless loops, and `--master` loudnorm |
@@ -30,7 +31,9 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 
 ---
 
-## Key Features (v5.0)
+## Key Features (v5.1)
+
+- **S.C.R.I.P.T. Method Storytelling, Storyboarding & 3-Pass Fact Check (`/odin-vc-script`)**: Structured Stage 1 brief + 10-hook lab (6 scroll-stopping styles, sound-off text hook), unified 4-column production storyboard (`Time | Voiceover & Delivery | Visuals, Camera & Causal Physics | On-Screen Text & SFX`), 5–8s retention pattern-interrupt audit, spoken one-breath polish, automated 3-Pass web Fact Check (`Extract → Verify → Skeptic Audit`), and an optional private local hook swipe file (`odin-vc-swipefile.md`, gitignored).
 
 - **Reference-Video Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a clean `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps). Video-capable models (e.g., Gemini) can watch `ref.mp4` natively, while image-only models (e.g., Claude) inspect FFmpeg-extracted keyframe screenshots/contact sheets alongside the same telemetry.
 - **Generator + Video Editor on One Timeline**: Supports narration-driven (`tts`), music/beat-driven (`beatMap.json`), and footage-driven (`<OffthreadVideo>` clips in `media/`) workflows seamlessly.
