@@ -95,6 +95,6 @@ Static contact sheets catch broken frames, **native video watching catches bad m
 
 When the user wants OdinVC to **permanently remember** a studied reference style so future prompts can invoke `/odin-vc-<style>` or `@<style>`:
 
-1. **Reusable Core Primitives (only if needed):** Add real, typed, compiling modules under `skills/odin-vc/runtime-template/src/core/` and export them from `core/index.ts`.
-2. **Engine/Style Reference Doc:** Write `skills/odin-vc/references/<style>.md` capturing the exact visual invariants, palette rules, typography/caption rules, camera/motion grammar, audio rules, and render flags. Add a row to `skills/odin-vc/SKILL.md`.
-3. **Lean Slash-Command Wrapper:** Create `skills/odin-vc-<style>/SKILL.md` (`name: odin-vc-<style>`, trigger description naming `/odin-vc-<style>` and `@<style>`) pointing to `../odin-vc/references/<style>.md` and `skills/odin-vc/scripts/odin-vc.mjs`. `.agents/skills.json` auto-discovers it immediately.
+1. **Private Personal Style Directory (Default — Keeps Public Repo Clean):** Save the graduated style under `./odin-vc-styles/odin-vc-<style>/SKILL.md` (plus `STYLE-GUIDE.md`). `.agents/skills.json` auto-discovers `odin-vc-styles/` locally while `.gitignore` keeps personal styles off GitHub.
+2. **Inherit the Full v5.1 Studio Spine:** Every graduated `/odin-vc-<style>` MUST explicitly inherit OdinVC's shared spine (S.C.R.I.P.T. Method + 3-Pass Fact Check in `script-formulas.md`, personal local F5-TTS voice cloning + studio humanizer, 3-Pillar Hybrid SFX + `hitAtFrame`, Causal Mechanical Coupling, Contact-Sheet QA, `--master` loudnorm, and native post-render watch) — customizing ONLY the visual style lens, pacing grammar, typography/caption rules, and render defaults.
+3. **Reusable Core Primitives (only if needed):** Add real, typed, compiling modules under `skills/odin-vc/runtime-template/src/core/` and export them from `core/index.ts`.

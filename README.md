@@ -10,7 +10,7 @@ OdinVC is a portable AI agent skill suite ([skills/odin-vc/SKILL.md](skills/odin
 
 ## Core Skills (Style-Agnostic Studio)
 
-All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)). OdinVC intentionally ships **without hardcoded visual style presets** so every creator can direct freely from scratch or teach OdinVC **their own** reusable `/odin-vc-<style>` skills via `/reference-to-motion`:
+All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/skills.json)). OdinVC intentionally ships **without hardcoded visual style presets** so every creator can direct freely from scratch or teach OdinVC **their own** private reusable `/odin-vc-<style>` skills inside the gitignored `odin-vc-styles/` directory via `/reference-to-motion`:
 
 | Skill | Slash Command | Purpose |
 | :--- | :--- | :--- |

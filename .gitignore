@@ -18,5 +18,7 @@ odin-vc-voices/*
 !odin-vc-voices/RECORDING-SCRIPT.txt
 odin-vc-sfx/*
 !odin-vc-sfx/README.md
+odin-vc-styles/*
+!odin-vc-styles/README.md
 odin-vc-swipefile.md
 odin-vc-channel.md
