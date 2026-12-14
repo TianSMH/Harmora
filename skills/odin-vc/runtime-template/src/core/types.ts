@@ -121,7 +121,16 @@ export type VaultSfxName =
   | "vault/spark-zap";
 
 export interface SfxCue {
-  frame: number;
+  /** Start frame of the audio file (optional if `hitAtFrame` is provided). */
+  frame?: number;
+  /**
+   * Exact visual frame where the sound's loudest acoustic peak (apex) should land.
+   * AudioMix automatically pre-rolls the clip by `apexMs` (auto-resolved for all `vault/*` sounds)
+   * so whooshes, risers, and impacts hit dead-on the visual cut with 0ms sync drift.
+   */
+  hitAtFrame?: number;
+  /** Explicit acoustic peak offset in ms inside the audio clip (overrides auto `VAULT_APEX_MS` lookup). */
+  apexMs?: number;
   sound: SfxName | VaultSfxName | (string & {});
   volume?: number;
   /** Pitch/speed multiplier (e.g. 0.92..1.14) to add organic variation. */

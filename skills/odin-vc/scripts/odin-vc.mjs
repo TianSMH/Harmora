@@ -49,10 +49,13 @@ if (command === "setup") {
 }
 
 if (command === "sfx") {
+  const firstArg = rest[0];
+  const isSubcommand = firstArg && !firstArg.startsWith("--") && firstArg !== "rebuild";
   const runtimeDir = ensureRuntime({
     cacheDir: parseFlagValue(rest, "--cache-dir"),
-    forceSfx: true,
+    forceSfx: !isSubcommand,
     skipBrowser: true,
+    quiet: Boolean(isSubcommand),
   });
   const tsxCli = path.join(runtimeDir, "node_modules", "tsx", "dist", "cli.mjs");
   const vaultScript = path.join(runtimeDir, "scripts", "sfx-vault.ts");

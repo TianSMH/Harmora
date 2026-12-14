@@ -60,12 +60,23 @@ Choose whichever backbone fits the project (you can also mix them):
 
 ## 4. Sound Design, Offline Real-Foley Vault & Pro Mixing
 
-- **Prefer the 36-Sound Offline Real-Foley Vault (`vault/*`):** Built once from real studio CC0 recordings (Kenney Impact/Interface/UI + layered cinema acoustics, 48kHz stereo, zero leading dead silence, normalized to `-1.5 dBFS`) via `odin-vc.mjs sfx`. Drop any personal `.wav`/`.mp3` SFX into `odin-vc-sfx/` and re-run `odin-vc.mjs sfx` to expose them as `"custom/<name>"`.
+- **Prefer the 3-Pillar Hybrid SFX Engine (zero API keys, zero MCP overhead):**
+  1. **36-Sound Offline Real-Foley Vault (`vault/*`):** Built once via `odin-vc.mjs sfx` (48kHz stereo, zero dead lead-in, normalized peaks, with `whoosh-fast`, `whoosh-deep`, `whoosh-whip`, `whoosh-air`, and `riser-tension` upgraded to `earshot` film-bank transitions). Drop personal `.wav`/`.mp3` files into `odin-vc-sfx/` for `"custom/<name>"`.
+  2. **On-Demand Real CC0 Foley (`sfx fetch`):** Pull real Freesound CC0 studio recordings from Openverse (5M+ sounds, zero API key, anti-junk filter, peak-window slicing, permanent cache):
+     ```powershell
+     node skills/odin-vc/scripts/odin-vc.mjs sfx fetch "electric spark zap taser" --name electric-arc --out "./odin-vc-output/<slug>/media/sfx"
+     ```
+  3. **Precision Frame-Aimed Synthesis (`sfx make`):** Render 922 CPU-only `earshot` designs or film-bank whooshes/risers aimed at an exact duration/apex/pitch:
+     ```powershell
+     node skills/odin-vc/scripts/odin-vc.mjs sfx make "mechanical ratchet click" --name coil-ratchet --out "./odin-vc-output/<slug>/media/sfx"
+     node skills/odin-vc/scripts/odin-vc.mjs sfx make --id "pro_whoosh_big/swell" --dur 0.6 --apex 0.45 --name hero-whoosh --out "./odin-vc-output/<slug>/media/sfx"
+     ```
   - **Transitions:** `vault/whoosh-fast`, `vault/whoosh-deep`, `vault/whoosh-whip`, `vault/whoosh-air`, `vault/riser-tension`, `vault/riser-reverse`, `vault/tape-rewind`
   - **Impacts:** `vault/impact-punch`, `vault/impact-cinematic`, `vault/impact-wood`, `vault/impact-metal`, `vault/impact-thud`, `vault/impact-slap`, `vault/drop-sub`
   - **UI / Motion Graphics:** `vault/ui-click`, `vault/ui-toggle-on`, `vault/ui-toggle-off`, `vault/ui-pop`, `vault/ui-pop-bubble`, `vault/ui-confirm`, `vault/ui-error`, `vault/ui-glitch`, `vault/key-type`, `vault/camera-shutter`
   - **Foley / Mechanical:** `vault/glass-shatter`, `vault/ceramic-crash`, `vault/paper-rip`, `vault/paper-flip`, `vault/water-splash`, `vault/comic-bonk`, `vault/bell-ding`, `vault/cash-register`, `vault/footstep-hard`, `vault/door-slam`, `vault/switch-heavy`, `vault/spark-zap`
-- **Use `sfxLayer` Pro Stacking Presets from `@odin/core`:** Spread multi-layer hits straight into `AudioMix` `sfxCues` — `sfxLayer.cinematicHit(f)`, `sfxLayer.whipCut(f)`, `sfxLayer.popReveal(f, vol, pitchStep)`, `sfxLayer.popCascade(f, count, step)`, `sfxLayer.toggle(f, on)`, `sfxLayer.riserIntoHit(hitF, leadF)`, `sfxLayer.crashFoley(f)`, `sfxLayer.rewind(f)`, and `sfxLayer.typingBurst(f, count)`.
+- **Apex-Synced Placement (`hitAtFrame`):** Pass `hitAtFrame: <cutOrImpactFrame>` on any `SfxCue` (auto-reads `VAULT_APEX_MS` for `vault/*`, or pass explicit `apexMs` reported by `sfx fetch`/`sfx make`) so whooshes, risers, and real foley peaks land with `0ms` offset on the exact visual frame.
+- **Use `sfxLayer` Pro Stacking Presets from `@odin/core`:** Spread multi-layer hits straight into `AudioMix` `sfxCues` — `sfxLayer.cinematicHit(f)`, `sfxLayer.whipCut(f)` (apex-synced), `sfxLayer.popReveal(f, vol, pitchStep)`, `sfxLayer.popCascade(f, count, step)`, `sfxLayer.toggle(f, on)`, `sfxLayer.riserIntoHit(hitF)` (apex-synced), `sfxLayer.crashFoley(f)`, `sfxLayer.rewind(f)`, and `sfxLayer.typingBurst(f, count)`.
 - **Pitch variation & voice-aware ducking:** Pass `playbackRate` (`0.94..1.12`) so repeated clicks/pops never sound robotic, and pass `duckDuringVoice` (`0.3..0.5`) on risers or ambient textures so they gently yield whenever your narrator speaks.
 - **Exercise restraint:** Never spam whooshes on every cut. On calm, dreamy, or minimalist editorial edits, let voice phrasing, natural room tone, and music carry the rhythm — reserve SFX strictly for physical transitions and key emphasis beats.
 - **Voice clarity & headroom:** `AudioMix` automatically ducks BGM under spoken words (`bgmDuckAmount`, default `0.56`). Always check `render.ts`'s automatic post-render `ffprobe` + `volumedetect` verification (`max_volume <= -0.5 dB`, zero clipping).

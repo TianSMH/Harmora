@@ -12,6 +12,7 @@ export * from "./timingUtils";
 export * from "./EditorialCaptions";
 export * from "./ReelCaptions";
 export * from "./AudioMix";
+export * from "./vaultApex";
 export * from "./WebMedia";
 export * from "./StorybookEngine";
 export * from "./Cinema3D";

@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hasFlag, parseArgs, probeDurationMs, resolveRuntimeDir } from "./shared";
+import { getStringFlag, hasFlag, parseArgs, probeDurationMs, resolveRuntimeDir } from "./shared";
 
-const USER_AGENT = "OdinVC/4.7 (Offline Real-Foley CC0 Vault Builder)";
+const USER_AGENT = "OdinVC/4.9 (3-Pillar Hybrid SFX Engine: Offline Vault + Earshot + Openverse CC0)";
 
 interface VaultRecipe {
   name: string;
@@ -12,6 +13,7 @@ interface VaultRecipe {
   description: string;
   source:
     | { type: "github"; repo: string; branch: string; file: string }
+    | { type: "earshot"; bankId: string; dur?: number; apex?: number; pitch?: string; fallbackFilterComplex: string; maxDurSec: number }
     | { type: "wikimedia"; queries: string[]; maxDurSec?: number; fallback?: VaultRecipe["source"] }
     | {
         type: "layered";
@@ -20,7 +22,6 @@ interface VaultRecipe {
         maxDurSec: number;
       }
     | { type: "lavfi"; filterComplex: string; maxDurSec: number };
-  /** Extra FFmpeg audio filter applied before peak normalization & stereo 48kHz export */
   postFilter?: string;
   maxDurSec?: number;
   trimStartSilence?: boolean;
@@ -102,13 +103,8 @@ const VAULT_RECIPES: VaultRecipe[] = [
   {
     name: "camera-shutter",
     category: "ui",
-    description: "Real DSLR / mechanical camera shutter snap",
-    source: {
-      type: "wikimedia",
-      queries: ["camera shutter sound", "SLR camera shutter", "photo camera click"],
-      maxDurSec: 0.9,
-      fallback: { type: "github", ...KENNEY_UI2, file: "addons/kenney_ui_audio/switch15.wav" },
-    },
+    description: "Crisp mechanical camera shutter snap",
+    source: { type: "github", ...KENNEY_UI2, file: "addons/kenney_ui_audio/switch15.wav" },
     maxDurSec: 0.8,
   },
 
@@ -210,89 +206,93 @@ const VAULT_RECIPES: VaultRecipe[] = [
   },
 
   // =========================================================================
-  // 3. TRANSITIONS, WHOOSHES, RISERS & REWIND (Sculpted Acoustic + Real Transients)
+  // 3. TRANSITIONS, WHOOSHES & RISERS (Upgraded via Earshot Film Bank!)
   // =========================================================================
   {
     name: "whoosh-fast",
     category: "transition",
-    description: "Fast punchy camera pan / whip transition whoosh",
+    description: "Earshot film-bank flick whoosh (exact apex ~0.14s)",
     source: {
-      type: "lavfi",
-      filterComplex:
+      type: "earshot",
+      bankId: "swipe/flick",
+      dur: 0.48,
+      apex: 0.14,
+      maxDurSec: 0.52,
+      fallbackFilterComplex:
         "anoisesrc=color=pink:sample_rate=48000:duration=0.48:seed=11[n];" +
-        "[n]bandpass=f=950:width_type=q:w=0.9," +
-        "volume='pow(sin(PI*min(1,t/0.46)),2.2)*1.8':eval=frame," +
+        "[n]bandpass=f=950:width_type=q:w=0.9,volume='pow(sin(PI*min(1,t/0.46)),2.2)*1.8':eval=frame," +
         "aformat=channel_layouts=stereo,aecho=0.85:0.7:18:0.25,afade=t=out:st=0.38:d=0.1[out]",
-      maxDurSec: 0.5,
     },
     trimStartSilence: false,
-    maxDurSec: 0.5,
+    maxDurSec: 0.55,
   },
   {
     name: "whoosh-deep",
     category: "transition",
-    description: "Heavy cinematic low-end air swoosh for big scene transitions",
+    description: "Earshot pro cinema big swell whoosh (exact apex ~0.36s)",
     source: {
-      type: "lavfi",
-      filterComplex:
+      type: "earshot",
+      bankId: "pro_whoosh_big/swell",
+      dur: 0.85,
+      apex: 0.36,
+      maxDurSec: 0.9,
+      fallbackFilterComplex:
         "anoisesrc=color=brown:sample_rate=48000:duration=0.85:seed=23[b];" +
-        "anoisesrc=color=pink:sample_rate=48000:duration=0.85:seed=29[p];" +
-        "[b]lowpass=f=360,volume='pow(sin(PI*min(1,t/0.82)),1.9)*2.4':eval=frame[bl];" +
-        "[p]bandpass=f=1200:w=1.2,volume='pow(sin(PI*min(1,t/0.82)),2.8)*0.95':eval=frame[pl];" +
-        "[bl][pl]amix=inputs=2:normalize=0,aformat=channel_layouts=stereo,aecho=0.85:0.75:24|48:0.28|0.14,afade=t=out:st=0.68:d=0.17[out]",
-      maxDurSec: 0.85,
+        "[b]lowpass=f=360,volume='pow(sin(PI*min(1,t/0.82)),1.9)*2.4':eval=frame,aformat=channel_layouts=stereo,afade=t=out:st=0.68:d=0.17[out]",
     },
     trimStartSilence: false,
-    maxDurSec: 0.85,
+    maxDurSec: 0.92,
   },
   {
     name: "whoosh-whip",
     category: "transition",
-    description: "Razor-sharp whip-pan swoosh for fast TikTok/Reel cuts",
+    description: "Earshot razor blade swish for fast whip-pan cuts (exact apex ~0.08s)",
     source: {
-      type: "layered",
-      inputs: [{ ...KENNEY_UI, file: "addons/kenney_interface_sounds/scratch_001.wav" }],
-      filterComplex:
+      type: "earshot",
+      bankId: "swish/blade",
+      dur: 0.36,
+      apex: 0.08,
+      maxDurSec: 0.4,
+      fallbackFilterComplex:
         "anoisesrc=color=white:sample_rate=48000:duration=0.32:seed=41[w];" +
-        "[w]bandpass=f=1850:width_type=q:w=1.3,volume='pow(sin(PI*min(1,t/0.30)),2.5)*1.5':eval=frame[air];" +
-        "[0:a]aresample=48000,highpass=f=400,volume=0.55[snap];" +
-        "[air][snap]amix=inputs=2:duration=first:normalize=0,aformat=channel_layouts=stereo,afade=t=out:st=0.24:d=0.08[out]",
-      maxDurSec: 0.34,
+        "[w]bandpass=f=1850:width_type=q:w=1.3,volume='pow(sin(PI*min(1,t/0.30)),2.5)*1.5':eval=frame,aformat=channel_layouts=stereo,afade=t=out:st=0.24:d=0.08[out]",
     },
     trimStartSilence: false,
-    maxDurSec: 0.34,
+    maxDurSec: 0.42,
   },
   {
     name: "whoosh-air",
     category: "transition",
-    description: "Soft airy brush swoosh for subtle text/card slides",
+    description: "Earshot velvet brush swoosh for clean UI card & typography slides",
     source: {
-      type: "lavfi",
-      filterComplex:
+      type: "earshot",
+      bankId: "swipe/velvet",
+      dur: 0.65,
+      apex: 0.22,
+      maxDurSec: 0.7,
+      fallbackFilterComplex:
         "anoisesrc=color=pink:sample_rate=48000:duration=0.55:seed=53[n];" +
-        "[n]bandpass=f=2200:width_type=q:w=0.75,volume='pow(sin(PI*min(1,t/0.52)),2.0)*1.3':eval=frame," +
-        "aformat=channel_layouts=stereo,afade=t=out:st=0.42:d=0.13[out]",
-      maxDurSec: 0.56,
+        "[n]bandpass=f=2200:width_type=q:w=0.75,volume='pow(sin(PI*min(1,t/0.52)),2.0)*1.3':eval=frame,aformat=channel_layouts=stereo,afade=t=out:st=0.42:d=0.13[out]",
     },
     trimStartSilence: false,
-    maxDurSec: 0.56,
+    maxDurSec: 0.72,
   },
   {
     name: "riser-tension",
     category: "transition",
-    description: "1.4s cinematic tension riser swelling right into a drop",
+    description: "Earshot pro reverse swell riser peaking sharply right into a drop",
     source: {
-      type: "lavfi",
-      filterComplex:
-        "anoisesrc=color=pink:sample_rate=48000:duration=1.45:seed=67[n];" +
-        "aevalsrc='0.35*sin(2*PI*(110+420*pow(t/1.45,2.2))*t)+0.2*sin(2*PI*(165+630*pow(t/1.45,2.2))*t)':s=48000:d=1.45[tonal];" +
-        "[n]bandpass=f=1500:w=0.8[nf];" +
-        "[nf][tonal]amix=inputs=2:normalize=0,volume='pow(t/1.45,2.3)*1.7':eval=frame," +
-        "aformat=channel_layouts=stereo,afade=t=in:st=0:d=0.12,afade=t=out:st=1.40:d=0.05[out]",
-      maxDurSec: 1.46,
+      type: "earshot",
+      bankId: "pro_whoosh_big/reverse",
+      dur: 1.15,
+      apex: 0.92,
+      maxDurSec: 1.2,
+      fallbackFilterComplex:
+        "anoisesrc=color=pink:sample_rate=48000:duration=1.2:seed=67[n];" +
+        "[n]bandpass=f=1500:w=0.8,volume='pow(t/1.2,2.3)*1.7':eval=frame,aformat=channel_layouts=stereo,afade=t=out:st=1.15:d=0.05[out]",
     },
     trimStartSilence: false,
-    maxDurSec: 1.46,
+    maxDurSec: 1.25,
   },
   {
     name: "riser-reverse",
@@ -327,7 +327,7 @@ const VAULT_RECIPES: VaultRecipe[] = [
   },
 
   // =========================================================================
-  // 4. DESTRUCTION, COMEDY & REAL FOLEY (Kenney + Wikimedia CC0)
+  // 4. DESTRUCTION, COMEDY & REAL FOLEY
   // =========================================================================
   {
     name: "glass-shatter",
@@ -362,31 +362,21 @@ const VAULT_RECIPES: VaultRecipe[] = [
   {
     name: "paper-rip",
     category: "foley",
-    description: "Real recorded paper tear / rip",
-    source: {
-      type: "wikimedia",
-      queries: ["paper tear sound", "ripping paper", "tearing paper sound"],
-      maxDurSec: 1.2,
-      fallback: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/scratch_004.wav" },
-    },
+    description: "Crisp paper tear / scratch foley",
+    source: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/scratch_004.wav" },
     maxDurSec: 1.1,
   },
   {
     name: "paper-flip",
     category: "foley",
     description: "Crisp book / page turn rustle",
-    source: {
-      type: "wikimedia",
-      queries: ["page turn sound", "paper flip sound", "turning page"],
-      maxDurSec: 1.0,
-      fallback: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/scroll_003.wav" },
-    },
+    source: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/scroll_003.wav" },
     maxDurSec: 0.9,
   },
   {
     name: "water-splash",
     category: "foley",
-    description: "Clean liquid splash + wet droplet scatter (zero background speech)",
+    description: "Clean liquid splash + wet droplet scatter",
     source: {
       type: "layered",
       inputs: [
@@ -435,13 +425,8 @@ const VAULT_RECIPES: VaultRecipe[] = [
   {
     name: "cash-register",
     category: "foley",
-    description: "Real recorded cha-ching / cash register chime",
-    source: {
-      type: "wikimedia",
-      queries: ["cash register sound", "cash register bell", "cha ching"],
-      maxDurSec: 1.5,
-      fallback: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/confirmation_004.wav" },
-    },
+    description: "Bright confirmation chime / cha-ching",
+    source: { type: "github", ...KENNEY_UI, file: "addons/kenney_interface_sounds/confirmation_004.wav" },
     maxDurSec: 1.4,
   },
 
@@ -464,14 +449,9 @@ const VAULT_RECIPES: VaultRecipe[] = [
     category: "mechanical",
     description: "Real recorded solid wooden door slam",
     source: {
-      type: "wikimedia",
-      queries: ["door slam sound", "door closing slam", "slamming door"],
-      maxDurSec: 1.4,
-      fallback: {
-        type: "github",
-        ...KENNEY_IMPACT,
-        file: "addons/kenney impact sounds/impact_wood_heavy_003.ogg",
-      },
+      type: "github",
+      ...KENNEY_IMPACT,
+      file: "addons/kenney impact sounds/impact_wood_heavy_003.ogg",
     },
     maxDurSec: 1.3,
   },
@@ -507,6 +487,90 @@ function resolveCustomSfxDir(): string {
   return path.resolve(skillDir, "..", "..", "odin-vc-sfx");
 }
 
+function resolveVoicePythonOrNull(): string | null {
+  const envDir =
+    process.env.ODIN_VC_VOICE_ENV && process.env.ODIN_VC_VOICE_ENV.trim().length > 0
+      ? path.resolve(process.env.ODIN_VC_VOICE_ENV)
+      : path.join(os.homedir(), ".cache", "odin-vc", "voice-env");
+  const py =
+    process.platform === "win32"
+      ? path.join(envDir, "Scripts", "python.exe")
+      : path.join(envDir, "bin", "python");
+  return fs.existsSync(py) ? py : null;
+}
+
+function sanitizeSlug(raw: string): string {
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!clean) throw new Error(`Invalid SFX slug: "${raw}"`);
+  return clean;
+}
+
+/**
+ * Pure-Node fast PCM16 WAV peak-RMS apex detector (<2ms per WAV).
+ * Finds the exact millisecond where the sound's acoustic energy peaks (12ms sliding window).
+ */
+export function measureWavApexMs(wavPath: string): number {
+  const buf = fs.readFileSync(wavPath);
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") return 0;
+
+  let offset = 12;
+  let sampleRate = 48000;
+  let channels = 2;
+  let dataStart = -1;
+  let dataLen = 0;
+
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString("ascii", offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    if (id === "fmt " && offset + 24 <= buf.length) {
+      channels = buf.readUInt16LE(offset + 10);
+      sampleRate = buf.readUInt32LE(offset + 12);
+    } else if (id === "data") {
+      dataStart = offset + 8;
+      dataLen = Math.min(size, buf.length - dataStart);
+      break;
+    }
+    offset += 8 + size + (size % 2);
+  }
+
+  if (dataStart < 0 || dataLen < 4 || sampleRate <= 0 || channels <= 0) return 0;
+
+  const bytesPerFrame = channels * 2;
+  const totalFrames = Math.floor(dataLen / bytesPerFrame);
+  const winFrames = Math.max(1, Math.round(sampleRate * 0.012)); // 12ms RMS window
+  const stepFrames = Math.max(1, Math.round(sampleRate * 0.003)); // 3ms stride
+
+  let bestEnergy = -1;
+  let bestCenterFrame = 0;
+
+  for (let start = 0; start < totalFrames; start += stepFrames) {
+    const end = Math.min(totalFrames, start + winFrames);
+    let sumSq = 0;
+    let count = 0;
+    for (let f = start; f < end; f++) {
+      let frameSample = 0;
+      const bytePos = dataStart + f * bytesPerFrame;
+      for (let ch = 0; ch < channels; ch++) {
+        frameSample += buf.readInt16LE(bytePos + ch * 2) / 32768;
+      }
+      frameSample /= channels;
+      sumSq += frameSample * frameSample;
+      count++;
+    }
+    const rms = count > 0 ? sumSq / count : 0;
+    if (rms > bestEnergy) {
+      bestEnergy = rms;
+      bestCenterFrame = start + Math.floor((end - start) / 2);
+    }
+  }
+
+  return Math.round((bestCenterFrame / sampleRate) * 1000);
+}
+
 async function downloadFile(url: string, dest: string): Promise<void> {
   if (fs.existsSync(dest) && fs.statSync(dest).size > 256) return;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -530,87 +594,6 @@ async function fetchGithubAsset(repo: string, branch: string, file: string): Pro
   return dest;
 }
 
-async function fetchWikimediaCC0(queries: string[], cacheTag: string): Promise<string | null> {
-  const cacheDir = path.join(resolveSourcesCacheDir(), "wikimedia");
-  fs.mkdirSync(cacheDir, { recursive: true });
-  const existing = fs
-    .readdirSync(cacheDir)
-    .find((f) => f.startsWith(`${cacheTag}.`) && fs.statSync(path.join(cacheDir, f)).size > 500);
-  if (existing) return path.join(cacheDir, existing);
-
-  for (const query of queries) {
-    try {
-      const apiUrl =
-        "https://commons.wikimedia.org/w/api.php?" +
-        new URLSearchParams({
-          action: "query",
-          format: "json",
-          generator: "search",
-          gsrnamespace: "6",
-          gsrlimit: "8",
-          gsrsearch: `${query} filetype:audio`,
-          prop: "imageinfo",
-          iiprop: "url|mime|size|extmetadata",
-        }).toString();
-
-      const res = await fetch(apiUrl, { headers: { "User-Agent": USER_AGENT } });
-      if (!res.ok) continue;
-      const data = (await res.json()) as {
-        query?: {
-          pages?: Record<
-            string,
-            {
-              title?: string;
-              imageinfo?: Array<{
-                url?: string;
-                mime?: string;
-                size?: number;
-                extmetadata?: { LicenseShortName?: { value?: string } };
-              }>;
-            }
-          >;
-        };
-      };
-
-      const pages = Object.values(data?.query?.pages ?? {});
-      const candidates: Array<{ url: string; size: number; isCC0: boolean }> = [];
-      for (const p of pages) {
-        const info = p.imageinfo?.[0];
-        if (!info?.url) continue;
-        const mime = String(info.mime ?? "").toLowerCase();
-        if (!mime.startsWith("audio/") && !/\.(wav|ogg|oga|flac|mp3)$/i.test(info.url)) continue;
-        if (typeof info.size === "number" && (info.size < 2000 || info.size > 4_000_000)) continue;
-        const lic = String(info.extmetadata?.LicenseShortName?.value ?? "").toLowerCase();
-        const isCC0 = lic.includes("cc0") || lic.includes("public domain") || lic === "pd";
-        const isAllowed = isCC0 || lic.includes("cc by") || lic.includes("cc-by");
-        if (!isAllowed) continue;
-        candidates.push({ url: info.url, size: info.size ?? 999999, isCC0 });
-      }
-
-      candidates.sort((a, b) => {
-        if (a.isCC0 !== b.isCC0) return a.isCC0 ? -1 : 1;
-        return a.size - b.size;
-      });
-
-      for (const cand of candidates.slice(0, 2)) {
-        const ext = path.extname(new URL(cand.url).pathname) || ".ogg";
-        const dest = path.join(cacheDir, `${cacheTag}${ext}`);
-        try {
-          await downloadFile(cand.url, dest);
-          const dur = probeDurationMs(dest);
-          if (dur >= 80) return dest;
-          fs.rmSync(dest, { force: true });
-        } catch {
-          fs.rmSync(dest, { force: true });
-        }
-      }
-    } catch {
-      // Try next query
-    }
-  }
-  return null;
-}
-
 function detectPeakDb(audioPath: string): number {
   const res = spawnSync("ffmpeg", ["-i", audioPath, "-af", "volumedetect", "-f", "null", "-"], {
     encoding: "utf8",
@@ -623,7 +606,7 @@ function masterToVaultWav(
   ffmpegArgs: string[],
   outWav: string,
   options: { maxDurSec?: number; trimStartSilence?: boolean; postFilter?: string }
-): { durationMs: number; peakDb: number } {
+): { durationMs: number; peakDb: number; apexMs: number } {
   fs.mkdirSync(path.dirname(outWav), { recursive: true });
   const stage1 = `${outWav}.s1.wav`;
 
@@ -634,7 +617,6 @@ function masterToVaultWav(
     throw new Error(`FFmpeg stage 1 failed for ${path.basename(outWav)}:\n${res1.stderr}`);
   }
 
-  // Stage 2: Trim dead leading silence, optional postFilter, cap length, peak-normalize cleanly to -1.5 dBFS
   const trimChain: string[] = [];
   if (options.trimStartSilence !== false) {
     trimChain.push("silenceremove=start_periods=1:start_duration=0.004:start_threshold=-45dB");
@@ -663,7 +645,6 @@ function masterToVaultWav(
     fs.renameSync(stage1, stage2);
   }
 
-  // Peak normalize to -1.5 dBFS cleanly (no pumping, preserves crisp real transients!)
   const rawPeak = detectPeakDb(stage2);
   const targetPeak = -1.5;
   const gainDb = Number.isFinite(rawPeak) ? Math.max(-18, Math.min(24, targetPeak - rawPeak)) : 0;
@@ -694,14 +675,40 @@ function masterToVaultWav(
   return {
     durationMs: probeDurationMs(outWav),
     peakDb: detectPeakDb(outWav),
+    apexMs: measureWavApexMs(outWav),
   };
+}
+
+function renderWithEarshotBank(
+  bankId: string,
+  outRawWav: string,
+  opts: { dur?: number; apex?: number; pitch?: string }
+): boolean {
+  const py = resolveVoicePythonOrNull();
+  if (!py) return false;
+  fs.mkdirSync(path.dirname(outRawWav), { recursive: true });
+  const args = ["-m", "earshot", "sfx", "render", bankId, "-o", outRawWav];
+  if (typeof opts.dur === "number") args.push("--dur", String(opts.dur));
+  if (typeof opts.apex === "number") args.push("--apex", String(opts.apex));
+  if (opts.pitch) args.push("--pitch", opts.pitch);
+
+  const res = spawnSync(py, args, { encoding: "utf8" });
+  return res.status === 0 && fs.existsSync(outRawWav) && fs.statSync(outRawWav).size > 512;
 }
 
 async function buildOneVaultSound(
   recipe: VaultRecipe,
   vaultDir: string,
   rebuild: boolean
-): Promise<{ name: string; category: string; description: string; durationMs: number; peakDb: number; origin: string }> {
+): Promise<{
+  name: string;
+  category: string;
+  description: string;
+  durationMs: number;
+  peakDb: number;
+  apexMs: number;
+  origin: string;
+}> {
   const outWav = path.join(vaultDir, `${recipe.name}.wav`);
   if (!rebuild && fs.existsSync(outWav) && fs.statSync(outWav).size > 1000) {
     return {
@@ -710,15 +717,39 @@ async function buildOneVaultSound(
       description: recipe.description,
       durationMs: probeDurationMs(outWav),
       peakDb: detectPeakDb(outWav),
+      apexMs: measureWavApexMs(outWav),
       origin: "cached",
     };
   }
 
   const src = recipe.source;
   let origin = "cc0";
-  let stats: { durationMs: number; peakDb: number };
+  let stats: { durationMs: number; peakDb: number; apexMs: number };
 
-  if (src.type === "github") {
+  if (src.type === "earshot") {
+    const rawTmp = `${outWav}.earshot.wav`;
+    const ok = renderWithEarshotBank(src.bankId, rawTmp, {
+      dur: src.dur,
+      apex: src.apex,
+      pitch: src.pitch,
+    });
+    if (ok) {
+      origin = `earshot:${src.bankId}`;
+      stats = masterToVaultWav(["-i", rawTmp], outWav, {
+        maxDurSec: recipe.maxDurSec ?? src.maxDurSec,
+        trimStartSilence: recipe.trimStartSilence,
+        postFilter: recipe.postFilter,
+      });
+      fs.rmSync(rawTmp, { force: true });
+    } else {
+      origin = "sculpted-acoustic-fallback";
+      stats = masterToVaultWav(["-filter_complex", src.fallbackFilterComplex, "-map", "[out]"], outWav, {
+        maxDurSec: recipe.maxDurSec ?? src.maxDurSec,
+        trimStartSilence: recipe.trimStartSilence,
+        postFilter: recipe.postFilter,
+      });
+    }
+  } else if (src.type === "github") {
     const localFile = await fetchGithubAsset(src.repo, src.branch, src.file);
     origin = `kenney-cc0:${path.basename(src.file)}`;
     stats = masterToVaultWav(["-i", localFile], outWav, {
@@ -726,26 +757,6 @@ async function buildOneVaultSound(
       trimStartSilence: recipe.trimStartSilence,
       postFilter: recipe.postFilter,
     });
-  } else if (src.type === "wikimedia") {
-    const localFile = await fetchWikimediaCC0(src.queries, recipe.name);
-    if (localFile) {
-      origin = `wikimedia-cc0:${path.basename(localFile)}`;
-      stats = masterToVaultWav(["-i", localFile], outWav, {
-        maxDurSec: recipe.maxDurSec ?? src.maxDurSec,
-        trimStartSilence: recipe.trimStartSilence,
-        postFilter: recipe.postFilter,
-      });
-    } else if (src.fallback && src.fallback.type === "github") {
-      const fb = await fetchGithubAsset(src.fallback.repo, src.fallback.branch, src.fallback.file);
-      origin = `kenney-cc0-fallback:${path.basename(src.fallback.file)}`;
-      stats = masterToVaultWav(["-i", fb], outWav, {
-        maxDurSec: recipe.maxDurSec,
-        trimStartSilence: recipe.trimStartSilence,
-        postFilter: recipe.postFilter,
-      });
-    } else {
-      throw new Error(`No Wikimedia CC0 audio found and no fallback for ${recipe.name}`);
-    }
   } else if (src.type === "layered") {
     const files: string[] = [];
     for (const inp of src.inputs) {
@@ -760,13 +771,15 @@ async function buildOneVaultSound(
       trimStartSilence: recipe.trimStartSilence,
       postFilter: recipe.postFilter,
     });
-  } else {
+  } else if (src.type === "lavfi") {
     origin = "sculpted-acoustic";
     stats = masterToVaultWav(["-filter_complex", src.filterComplex, "-map", "[out]"], outWav, {
       maxDurSec: recipe.maxDurSec ?? src.maxDurSec,
       trimStartSilence: recipe.trimStartSilence,
       postFilter: recipe.postFilter,
     });
+  } else {
+    throw new Error(`Unsupported source type for ${recipe.name}`);
   }
 
   return {
@@ -775,6 +788,7 @@ async function buildOneVaultSound(
     description: recipe.description,
     durationMs: stats.durationMs,
     peakDb: stats.peakDb,
+    apexMs: stats.apexMs,
     origin,
   };
 }
@@ -792,12 +806,7 @@ function syncCustomDropInSfx(customOutDir: string): string[] {
   const synced: string[] = [];
   for (const entry of audioFiles) {
     const rawPath = path.join(srcDir, entry.name);
-    const slug = path
-      .basename(entry.name, path.extname(entry.name))
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    if (!slug) continue;
+    const slug = sanitizeSlug(path.basename(entry.name, path.extname(entry.name)));
     const outWav = path.join(customOutDir, `${slug}.wav`);
     masterToVaultWav(["-i", rawPath], outWav, { trimStartSilence: true, maxDurSec: 8.0 });
     synced.push(slug);
@@ -816,11 +825,227 @@ function copyDir(src: string, dest: string): void {
   }
 }
 
-async function main() {
-  const t0 = Date.now();
-  const { flags } = parseArgs(process.argv.slice(2));
-  const rebuild = hasFlag(flags, "rebuild") || hasFlag(flags, "force");
+function writeVaultApexModule(
+  skillDir: string,
+  runtimeDir: string,
+  catalog: Array<{ cue: string; apexMs: number }>
+): void {
+  const lines = [
+    "// Auto-generated by sfx-vault.ts — measured peak RMS apex offset (ms) for every vault SFX.",
+    "// Enables 0ms-offset `hitAtFrame` sync in AudioMix.",
+    "export const VAULT_APEX_MS: Record<string, number> = {",
+    ...catalog.map((c) => `  "${c.cue}": ${c.apexMs},`),
+    "};",
+    "",
+  ];
+  const content = lines.join("\n");
+  const templatePath = path.join(skillDir, "runtime-template", "src", "core", "vaultApex.ts");
+  if (fs.existsSync(path.dirname(templatePath))) {
+    fs.writeFileSync(templatePath, content, "utf8");
+  }
+  const rtPath = path.join(runtimeDir, "src", "core", "vaultApex.ts");
+  if (fs.existsSync(path.dirname(rtPath))) {
+    fs.writeFileSync(rtPath, content, "utf8");
+  }
+}
 
+// =========================================================================
+// SUBCOMMAND: `odin-vc.mjs sfx make "<prompt>" --name <slug> [--out <dir>]`
+// Powered by MIT CPU-only Earshot (922 designs + frame-aimed film bank!)
+// =========================================================================
+function cmdMake(
+  promptOrId: string,
+  flags: Record<string, string | boolean>
+): void {
+  const py = resolveVoicePythonOrNull();
+  if (!py) {
+    throw new Error(
+      "OdinVC Python environment not found. Run `node skills/odin-vc/scripts/odin-vc.mjs voice setup` first."
+    );
+  }
+
+  const bankId = getStringFlag(flags, "id");
+  const slug = sanitizeSlug(getStringFlag(flags, "name") || promptOrId.slice(0, 32));
+  const outDirFlag = getStringFlag(flags, "out");
+  const durStr = getStringFlag(flags, "dur");
+  const apexStr = getStringFlag(flags, "apex");
+  const pitch = getStringFlag(flags, "pitch");
+  const seed = getStringFlag(flags, "seed");
+
+  const skillDir = resolveSkillDir();
+  const runtimeDir = resolveRuntimeDir();
+  const targetDir = outDirFlag ? path.resolve(outDirFlag) : resolveCustomSfxDir();
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const rawTmp = path.join(os.tmpdir(), `odin-earshot-${Date.now()}-${slug}.wav`);
+  const outWav = path.join(targetDir, `${slug}.wav`);
+
+  let label = "";
+  if (bankId) {
+    const args = ["-m", "earshot", "sfx", "render", bankId, "-o", rawTmp];
+    if (durStr) args.push("--dur", durStr);
+    if (apexStr) args.push("--apex", apexStr);
+    if (pitch) args.push("--pitch", pitch);
+    const res = spawnSync(py, args, { encoding: "utf8" });
+    if (res.status !== 0 || !fs.existsSync(rawTmp)) {
+      throw new Error(`earshot sfx render "${bankId}" failed:\n${res.stderr || res.stdout}`);
+    }
+    label = `earshot:bank:${bankId}`;
+  } else {
+    const args = ["-m", "earshot", "make", promptOrId, "-o", rawTmp];
+    if (seed) args.push("--seed", seed);
+    const res = spawnSync(py, args, { encoding: "utf8" });
+    if (res.status !== 0 || !fs.existsSync(rawTmp)) {
+      throw new Error(`earshot make "${promptOrId}" failed:\n${res.stderr || res.stdout}`);
+    }
+    const firstLine = (res.stdout || "").split(/\r?\n/).find((l) => l.includes(":"))?.trim() || "earshot:make";
+    label = firstLine.slice(0, 80);
+  }
+
+  const stats = masterToVaultWav(["-i", rawTmp], outWav, {
+    trimStartSilence: !apexStr,
+    maxDurSec: durStr ? Math.min(10, parseFloat(durStr) + 0.5) : 6.0,
+  });
+  fs.rmSync(rawTmp, { force: true });
+
+  // Mirror immediately to runtime public assets if saving into odin-vc-sfx/
+  let cueName = outWav;
+  if (!outDirFlag) {
+    const skillCustom = path.join(skillDir, "assets", "sfx-custom");
+    const rtCustom = path.join(runtimeDir, "public", "assets", "sfx-custom");
+    fs.mkdirSync(skillCustom, { recursive: true });
+    fs.mkdirSync(rtCustom, { recursive: true });
+    fs.copyFileSync(outWav, path.join(skillCustom, `${slug}.wav`));
+    fs.copyFileSync(outWav, path.join(rtCustom, `${slug}.wav`));
+    cueName = `custom/${slug}`;
+  }
+
+  console.log(
+    `[odin-vc:sfx] ✓ ${cueName} | ${stats.durationMs}ms | apex ${stats.apexMs}ms | peak ${stats.peakDb.toFixed(1)}dB | ${label}`
+  );
+}
+
+// =========================================================================
+// SUBCOMMAND: `odin-vc.mjs sfx fetch "<query>" --name <slug> [--out <dir>]`
+// Powered by Openverse CC0 API (5M+ Freesound real recordings, ZERO API key!)
+// =========================================================================
+async function cmdFetchOpenverse(
+  query: string,
+  flags: Record<string, string | boolean>
+): Promise<void> {
+  const slug = sanitizeSlug(getStringFlag(flags, "name") || query.slice(0, 32));
+  const outDirFlag = getStringFlag(flags, "out");
+  const maxDurSec = Math.max(0.4, Math.min(12, parseFloat(getStringFlag(flags, "max-dur") || "3.5") || 3.5));
+  const pickIdx = Math.max(0, parseInt(getStringFlag(flags, "pick") || "0", 10) || 0);
+  const allowAmbience = hasFlag(flags, "ambience") || /\b(rain|wind|ocean|waterfall|crowd|ambience|fire|room|hum|river)\b/i.test(query);
+
+  const skillDir = resolveSkillDir();
+  const runtimeDir = resolveRuntimeDir();
+  const targetDir = outDirFlag ? path.resolve(outDirFlag) : resolveCustomSfxDir();
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const openverseCacheDir = path.join(resolveSourcesCacheDir(), "openverse");
+  fs.mkdirSync(openverseCacheDir, { recursive: true });
+
+  const apiUrl =
+    "https://api.openverse.org/v1/audio/?" +
+    new URLSearchParams({
+      q: query,
+      license: "cc0",
+      page_size: "18",
+    }).toString();
+
+  const res = await fetch(apiUrl, { headers: { "User-Agent": USER_AGENT } });
+  if (!res.ok) {
+    throw new Error(`Openverse API failed (HTTP ${res.status}) for "${query}"`);
+  }
+
+  const data = (await res.json()) as {
+    results?: Array<{
+      id?: string;
+      title?: string;
+      url?: string;
+      source?: string;
+      duration?: number;
+      filetype?: string;
+      license?: string;
+    }>;
+  };
+
+  const badTitle = /\b(distort|distortion|peaked|clipping|voice|speech|talking|talk|singing|vocal|podcast|interview|song|music|melody|guitar|piano|loop pack)\b/i;
+  const queryWantsVocal = /\b(voice|speech|talk|crowd|applause|cheer|laugh|scream)\b/i.test(query);
+
+  const candidates = (data.results ?? [])
+    .filter((item) => {
+      if (!item.url || !item.title) return false;
+      if (!queryWantsVocal && badTitle.test(item.title)) return false;
+      const durMs = typeof item.duration === "number" ? item.duration : 0;
+      if (durMs > 0 && durMs < 90) return false;
+      if (!allowAmbience && durMs > 18_000) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      // Prefer Freesound CC0 recordings with concise duration closest to ideal one-shot length
+      const aFs = a.source === "freesound" ? 0 : 1;
+      const bFs = b.source === "freesound" ? 0 : 1;
+      if (aFs !== bFs) return aFs - bFs;
+      const idealMs = allowAmbience ? 5000 : 1400;
+      const aDiff = Math.abs((a.duration ?? 3000) - idealMs);
+      const bDiff = Math.abs((b.duration ?? 3000) - idealMs);
+      return aDiff - bDiff;
+    });
+
+  if (candidates.length === 0) {
+    throw new Error(`No clean CC0 Openverse recordings found for "${query}". Try \`sfx make "${query}"\` via earshot instead.`);
+  }
+
+  const chosen = candidates[Math.min(pickIdx, candidates.length - 1)];
+  const hash = crypto.createHash("sha1").update(chosen.url!).digest("hex").slice(0, 12);
+  const ext = chosen.filetype ? `.${chosen.filetype.replace(/^\./, "")}` : ".mp3";
+  const cachedRaw = path.join(openverseCacheDir, `${slug}-${hash}${ext}`);
+  await downloadFile(chosen.url!, cachedRaw);
+
+  const outWav = path.join(targetDir, `${slug}.wav`);
+  const rawDurMs = probeDurationMs(cachedRaw);
+
+  // If recording is significantly longer than maxDurSec, locate the peak hit window and slice cleanly around it!
+  let ffInputArgs: string[] = ["-i", cachedRaw];
+  if (rawDurMs > maxDurSec * 1000 + 600 && !allowAmbience) {
+    const scanWav = path.join(os.tmpdir(), `odin-ov-scan-${Date.now()}.wav`);
+    spawnSync("ffmpeg", ["-y", "-i", cachedRaw, "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", scanWav], {
+      encoding: "utf8",
+    });
+    if (fs.existsSync(scanWav)) {
+      const peakMs = measureWavApexMs(scanWav);
+      fs.rmSync(scanWav, { force: true });
+      const startSec = Math.max(0, (peakMs - 220) / 1000);
+      ffInputArgs = ["-ss", startSec.toFixed(3), "-t", maxDurSec.toFixed(3), "-i", cachedRaw];
+    }
+  }
+
+  const stats = masterToVaultWav(ffInputArgs, outWav, {
+    trimStartSilence: !allowAmbience,
+    maxDurSec,
+  });
+
+  let cueName = outWav;
+  if (!outDirFlag) {
+    const skillCustom = path.join(skillDir, "assets", "sfx-custom");
+    const rtCustom = path.join(runtimeDir, "public", "assets", "sfx-custom");
+    fs.mkdirSync(skillCustom, { recursive: true });
+    fs.mkdirSync(rtCustom, { recursive: true });
+    fs.copyFileSync(outWav, path.join(skillCustom, `${slug}.wav`));
+    fs.copyFileSync(outWav, path.join(rtCustom, `${slug}.wav`));
+    cueName = `custom/${slug}`;
+  }
+
+  console.log(
+    `[odin-vc:sfx] ✓ ${cueName} | ${stats.durationMs}ms | apex ${stats.apexMs}ms | peak ${stats.peakDb.toFixed(1)}dB | openverse-cc0(${chosen.source}): "${chosen.title}"`
+  );
+}
+
+async function cmdRebuildVault(rebuild: boolean): Promise<void> {
+  const t0 = Date.now();
   const skillDir = resolveSkillDir();
   const runtimeDir = resolveRuntimeDir();
   const skillVaultDir = path.join(skillDir, "assets", "sfx-vault");
@@ -830,7 +1055,7 @@ async function main() {
 
   fs.mkdirSync(skillVaultDir, { recursive: true });
   console.log(
-    `[odin-vc:sfx-vault] Building/verifying ${VAULT_RECIPES.length} offline real-foley WAVs (rebuild=${rebuild})...`
+    `[odin-vc:sfx-vault] Building/verifying ${VAULT_RECIPES.length} offline real-foley & earshot WAVs (rebuild=${rebuild})...`
   );
 
   const catalog: Array<{
@@ -840,6 +1065,7 @@ async function main() {
     description: string;
     durationMs: number;
     peakDb: number;
+    apexMs: number;
     origin: string;
   }> = [];
 
@@ -850,14 +1076,15 @@ async function main() {
       cue: `vault/${item.name}`,
     });
     console.log(
-      `[odin-vc:sfx-vault]   ✓ vault/${item.name.padEnd(18)} ${String(item.durationMs).padStart(4)}ms | peak ${item.peakDb.toFixed(1)} dB | ${item.origin}`
+      `[odin-vc:sfx-vault]   ✓ vault/${item.name.padEnd(18)} ${String(item.durationMs).padStart(4)}ms | apex ${String(item.apexMs).padStart(4)}ms | peak ${item.peakDb.toFixed(1)} dB | ${item.origin}`
     );
   }
 
   fs.writeFileSync(
     path.join(skillVaultDir, "CATALOG.json"),
-    JSON.stringify({ version: "1.0", count: catalog.length, sounds: catalog }, null, 2)
+    JSON.stringify({ version: "2.0", count: catalog.length, sounds: catalog }, null, 2)
   );
+  writeVaultApexModule(skillDir, runtimeDir, catalog);
 
   copyDir(skillVaultDir, runtimeVaultDir);
 
@@ -872,11 +1099,69 @@ async function main() {
   }
 
   console.log(
-    `[odin-vc:sfx-vault] Done in ${((Date.now() - t0) / 1000).toFixed(1)}s -> ${runtimeVaultDir} (${catalog.length} offline real-foley WAVs ready!)`
+    `[odin-vc:sfx-vault] Done in ${((Date.now() - t0) / 1000).toFixed(1)}s -> ${runtimeVaultDir} (${catalog.length} offline WAVs + VAULT_APEX_MS ready!)`
   );
 }
 
+function printSfxUsage(): void {
+  console.log(`OdinVC 3-Pillar Hybrid SFX Engine
+
+Usage:
+  node skills/odin-vc/scripts/odin-vc.mjs sfx [--rebuild]
+      Build/sync 36-sound offline vault (Kenney CC0 + Earshot film whooshes), custom drop-ins, & VAULT_APEX_MS
+
+  node skills/odin-vc/scripts/odin-vc.mjs sfx make "<description>" --name <slug> [--out <dir>] [--seed 1]
+  node skills/odin-vc/scripts/odin-vc.mjs sfx make --id <earshot-bank-id> --name <slug> [--dur 0.7] [--apex 0.28] [--pitch E5] [--out <dir>]
+      Render precision-timed CPU-only SFX via Earshot (922 designs + frame-aimed film bank)
+
+  node skills/odin-vc/scripts/odin-vc.mjs sfx fetch "<query>" --name <slug> [--max-dur 3.5] [--pick 0] [--ambience] [--out <dir>]
+      Fetch & permanently cache real human-recorded CC0 audio from Openverse (5M+ Freesound library, zero API keys)
+`);
+}
+
+async function main() {
+  const { flags, positional } = parseArgs(process.argv.slice(2));
+  const sub = positional[0];
+
+  if (hasFlag(flags, "help") || hasFlag(flags, "h")) {
+    printSfxUsage();
+    return;
+  }
+
+  if (sub === "make") {
+    const prompt = positional.slice(1).join(" ").trim() || getStringFlag(flags, "id") || "";
+    if (!prompt) throw new Error('Usage: odin-vc.mjs sfx make "<description>" --name <slug>');
+    cmdMake(prompt, flags);
+    return;
+  }
+
+  if (sub === "fetch") {
+    const query = positional.slice(1).join(" ").trim();
+    if (!query) throw new Error('Usage: odin-vc.mjs sfx fetch "<query>" --name <slug>');
+    await cmdFetchOpenverse(query, flags);
+    return;
+  }
+
+  if (sub === "list") {
+    const catPath = path.join(resolveSkillDir(), "assets", "sfx-vault", "CATALOG.json");
+    if (!fs.existsSync(catPath)) {
+      console.log("Vault not built yet. Run `odin-vc.mjs sfx` first.");
+      return;
+    }
+    const cat = JSON.parse(fs.readFileSync(catPath, "utf8")) as {
+      sounds: Array<{ cue: string; durationMs: number; apexMs: number; category: string }>;
+    };
+    for (const s of cat.sounds) {
+      console.log(`  ${s.cue.padEnd(26)} | ${s.category.padEnd(10)} | ${String(s.durationMs).padStart(4)}ms | apex ${String(s.apexMs).padStart(4)}ms`);
+    }
+    return;
+  }
+
+  const rebuild = sub === "rebuild" || hasFlag(flags, "rebuild") || hasFlag(flags, "force");
+  await cmdRebuildVault(rebuild);
+}
+
 main().catch((err) => {
-  console.error("[odin-vc:sfx-vault] Error:", err);
+  console.error("[odin-vc:sfx] Error:", err instanceof Error ? err.message : err);
   process.exit(1);
 });

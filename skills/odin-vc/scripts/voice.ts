@@ -226,10 +226,21 @@ function cmdSetup(force: boolean): void {
       throw new Error("Failed to install PyTorch CUDA.");
     }
 
-    console.log("[odin-vc:voice] Installing f5-tts, faster-whisper, soundfile, and pedalboard...");
+    console.log("[odin-vc:voice] Installing f5-tts, faster-whisper, soundfile, pedalboard, and earshot...");
     const depsRes = spawnSync(
       "uv",
-      ["pip", "install", "--python", py, "--no-cache", "f5-tts", "faster-whisper", "soundfile", "pedalboard"],
+      [
+        "pip",
+        "install",
+        "--python",
+        py,
+        "--no-cache",
+        "f5-tts",
+        "faster-whisper",
+        "soundfile",
+        "pedalboard",
+        "earshot @ git+https://github.com/Leonxlnx/earshot",
+      ],
       { stdio: "inherit" }
     );
     if (depsRes.status !== 0) {

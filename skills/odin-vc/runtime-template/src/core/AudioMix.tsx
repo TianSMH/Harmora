@@ -1,6 +1,7 @@
 import { Audio, Sequence, interpolate, staticFile, useVideoConfig } from "remotion";
 import type { CinemaMood } from "./palettes";
 import type { AudioMixProps, SfxCue, WordToken } from "./types";
+import { VAULT_APEX_MS } from "./vaultApex";
 
 type StemKey = "curiosity" | "alert" | "uplift";
 
@@ -107,14 +108,14 @@ export const sfxLayer = {
     ];
   },
 
-  /** Pre-cut whip whoosh (starts 3 frames early) + crisp cut click right on the frame. */
-  whipCut(frame: number, volume = 0.34, preRollFrames = 3): SfxCue[] {
+  /** Apex-aligned whip whoosh (peaks dead-on `frame`) + crisp cut click right on the frame. */
+  whipCut(frame: number, volume = 0.34): SfxCue[] {
     return [
       {
-        frame: Math.max(0, frame - preRollFrames),
+        hitAtFrame: Math.max(0, frame),
         sound: "vault/whoosh-whip",
         volume,
-        playbackRate: 1.04,
+        playbackRate: 1.02,
       },
       {
         frame: Math.max(0, frame),
@@ -166,20 +167,18 @@ export const sfxLayer = {
     ];
   },
 
-  /** Tension riser leading seamlessly into a layered punch + sub drop on `hitFrame`. */
-  riserIntoHit(hitFrame: number, leadFrames = 26, volume = 0.4): SfxCue[] {
-    const riserStart = Math.max(0, hitFrame - leadFrames);
+  /** Apex-aligned tension riser peaking seamlessly into a layered punch + sub drop on `hitFrame`. */
+  riserIntoHit(hitFrame: number, volume = 0.4): SfxCue[] {
     return [
       {
-        frame: riserStart,
+        hitAtFrame: Math.max(0, hitFrame),
         sound: "vault/riser-tension",
         volume: volume * 0.72,
-        durationInFrames: Math.max(8, hitFrame - riserStart + 2),
         fadeInFrames: 4,
         fadeOutFrames: 3,
         duckDuringVoice: 0.3,
       },
-      { frame: Math.max(0, hitFrame), sound: "vault/impact-punch", volume },
+      { hitAtFrame: Math.max(0, hitFrame), sound: "vault/impact-punch", volume },
       { frame: Math.max(0, hitFrame), sound: "vault/drop-sub", volume: volume * 0.85 },
     ];
   },
@@ -273,7 +272,14 @@ export const AudioMix = ({
       {hasNarration ? <Audio src={staticFile(resolvedNarrationSrc)} volume={narrationVolume} /> : null}
 
       {sfxCues.map((cue, idx) => {
-        const startFrame = Math.max(0, Math.round(cue.frame));
+        const rate = cue.playbackRate ?? 1;
+        let startFrame: number;
+        if (typeof cue.hitAtFrame === "number") {
+          const apexMs = (cue.apexMs ?? VAULT_APEX_MS[cue.sound] ?? 0) / Math.max(0.25, rate);
+          startFrame = Math.max(0, Math.round(cue.hitAtFrame - (apexMs / 1000) * fps));
+        } else {
+          startFrame = Math.max(0, Math.round(cue.frame ?? 0));
+        }
         const clipFrames = Math.max(2, Math.round(cue.durationInFrames ?? defaultSfxFrames));
         const baseVol = cue.volume ?? 0.28;
         const fadeIn = Math.max(0, Math.round(cue.fadeInFrames ?? 0));
@@ -291,7 +297,7 @@ export const AudioMix = ({
           >
             <Audio
               src={resolveSfxSrc(cue.sound)}
-              playbackRate={cue.playbackRate ?? 1}
+              playbackRate={rate}
               startFrom={startFrom}
               volume={
                 needsDynamicVolume

@@ -10,7 +10,7 @@ description: >
   real-foley SFX vault + multi-layer mixing, and mood-synced audio.
 ---
 
-# OdinVC — Video Generator & Editor Skill (v4.6)
+# OdinVC — Video Generator & Editor Skill (v4.9)
 
 Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--format 9:16`, `--no-hw`, `--draft`, `--master` supported) in `./odin-vc-output/<slug>/` using Remotion + 100% TypeScript / Node.js.
 
@@ -84,7 +84,7 @@ node skills/odin-vc/scripts/odin-vc.mjs media --project "./odin-vc-output/<slug>
 ## Stage 3 — Compose (`Video.tsx`)
 
 - Import from `@odin/core` according to your chosen engine (`motion-system.md`, `storybook.md`, `cinema-3d.md`, `pixel-3d.md`, `story-3d.md`) or specialist skill (`video-motion-graphics.md`, `video-editor.md`).
-- Place `wordFrame30(timing, sceneIdx, /keyword/i)` or `beatMap.json` triggers on vocal stress / musical hits and pair them with `AudioMix` (`moodSegments` or custom `bgm.mp3` + `sfxCues`).
+- Place `wordFrame30(timing, sceneIdx, /keyword/i)` or `beatMap.json` triggers on vocal stress / musical hits and pair them with `AudioMix` (`moodSegments` or custom `bgm.mp3` + `sfxCues`, using `hitAtFrame` for 0ms apex-sync, plus `odin-vc.mjs sfx make` / `sfx fetch` when a scene needs custom precision or real CC0 foley).
 - Use transparent captions (`<EditorialCaptions timing={timing} cinema={true} />`) or custom Reel typography clear of `9:16` safe zones, with zero `backdropFilter` or full-screen SVG `<feGaussianBlur>`.
 
 ---

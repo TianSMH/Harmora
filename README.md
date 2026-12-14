@@ -30,14 +30,14 @@ All skills live in `skills/` (auto-discovered by [.agents/skills.json](.agents/s
 
 ---
 
-## Key Features (v4.6)
+## Key Features (v4.9)
 
 - **Reference-Video Imitation (`ref`)**: `odin-vc.mjs ref <url-or-mp4>` downloads TikTok/IG Reels/Shorts via `yt-dlp` into a clean `ref.mp4` and runs zero-key FFmpeg telemetry (`ref-telemetry.json`, `beatMap.json`, `ref-summary.txt` with exact FPS, shot cuts, BPM/beats, and silence gaps). Video-capable models (e.g., Gemini) can watch `ref.mp4` natively, while image-only models (e.g., Claude) inspect FFmpeg-extracted keyframe screenshots/contact sheets alongside the same telemetry.
 - **Generator + Video Editor on One Timeline**: Supports narration-driven (`tts`), music/beat-driven (`beatMap.json`), and footage-driven (`<OffthreadVideo>` clips in `media/`) workflows seamlessly.
 - **Five Modular Visual Engines (`@odin/core`)**: `CinemaCanvas`, `StorybookEngine`, `Cinema3DStage`, `Pixel3DStage`, and `Story3DStage`.
 - **Personal Local Voice Cloning & Studio Humanizer (`voice` + `--provider f5tts`)**: Clone your own narrator voice locally for free from one clean `8–11s` clip (`odin-vc.mjs voice add`) using `F5-TTS` on CUDA + `faster-whisper` word alignment (4 GB VRAM-safe), then automatically polish every line through a **Spotify Pedalboard** Waveform-style studio humanizer (`studio-humanizer.py`) and optional per-scene physical acoustic environments (`underwater`, `cavern`, `phone`, `walkie-talkie`, `behind-wall`, `helmet`, `stadium`, `megaphone`).
 - **Per-Scene Dynamic Voice Sync (`tts`)**: Zero-key `@andresaya/edge-tts` (`en-US-BrianMultilingualNeural` default) or local `f5tts` personal voice cloning, with per-scene `"rate"`/`"pitch"` overrides, broadcast vocal EQ/compression mastering, punctuation restoration, trailing silence trimming, and `timing-summary.txt`.
-- **Offline Real-Foley Vault & Pro Mixing (`sfx` + `sfxLayer`)**: Builds a curated **36-sound 100% offline real-foley WAV vault** (`vault/*` from CC0 studio recordings + sculpted cinema acoustics, 48kHz stereo, zero dead lead-in, normalized peaks), auto-syncs drop-in custom sounds from `odin-vc-sfx/` (`custom/*`), keeps the 26 legacy DSP WAVs + 3 mood stems, and provides `sfxLayer` multi-layer presets, pitch variation, and voice-aware ducking in `AudioMix`.
+- **3-Pillar Hybrid SFX Engine & Apex-Sync (`sfx` + `sfx make` + `sfx fetch` + `hitAtFrame`)**: Combines (1) a curated **36-sound offline real-foley vault** (`vault/*`, with `earshot` MIT film-bank transitions), (2) **on-demand Openverse CC0 real foley** (`sfx fetch "<query>"`, 5M+ Freesound recordings, zero API key, anti-junk filter, permanent cache), (3) **CPU-only `earshot` precision SFX synthesis** (`sfx make "<prompt>"` / `--id --dur --apex --pitch` across 922 designs), and **automatic peak-RMS `apexMs` / `hitAtFrame` alignment** in `AudioMix` so every whoosh, riser, and impact lands dead-on frame `0ms`.
 - **Portrait-Aware Contact-Sheet QA (`qa`)**: Runs strict `tsc`, audio/timing/dash checks, renders parallel keyframe stills + `2×2` bridge strips, and stitches aspect-matched `16:9` or `9:16` contact sheets.
 - **Verified Rendering & Mastering (`render`)**: HW-accelerated H.264/AAC encoding with software fallback, built-in post-render `ffprobe` + `volumedetect` headroom check (`<= -0.5 dB`), and optional `--master` EBU R128 loudness normalization.
 - **Parallel-Safe Runtime Slots**: Isolated `src/slots/<slug>/`, `public/slots/<slug>/`, and `.bundle-cache/<slug>/` for concurrent builds.
@@ -63,7 +63,7 @@ CLI commands:
 ```bash
 node skills/odin-vc/scripts/odin-vc.mjs voice  setup | add <audio> --name my-voice | list | test
 node skills/odin-vc/scripts/odin-vc.mjs ref    "<URL-or-mp4>" --slug "<ref-slug>"
-node skills/odin-vc/scripts/odin-vc.mjs sfx                               # Build/sync 36-sound offline real-foley vault, custom SFX & BGM stems
+node skills/odin-vc/scripts/odin-vc.mjs sfx    [make "<desc>" | fetch "<query>" | list]  # 36-sound vault, Earshot synthesis & Openverse CC0 foley
 node skills/odin-vc/scripts/odin-vc.mjs tts    --project "./odin-vc-output/<slug>" [--provider f5tts --voice my-voice]
 node skills/odin-vc/scripts/odin-vc.mjs media  --project "./odin-vc-output/<slug>" --type image --id "hero" --query "..."
 node skills/odin-vc/scripts/odin-vc.mjs qa     --project "./odin-vc-output/<slug>" [--format 9:16] [--fps 60]
