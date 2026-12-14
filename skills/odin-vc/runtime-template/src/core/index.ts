@@ -21,3 +21,5 @@ export * from "./Pixel3D";
 export * from "./Pixel3DStage";
 export * from "./Story3D";
 export * from "./Story3DStage";
+export * from "./LookDev3D";
+export * from "./HeroRigIK";

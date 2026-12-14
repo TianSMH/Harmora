@@ -81,6 +81,17 @@ export const Video = ({ timing }: { timing: TimingData }) => {
   - `attachGlbCharacterRig(glbRoot, { irisHex })` mounts a curved `256×256` high-DPI anime/comic expression face canvas, 3D sweat drop, and 3D furious ear steam puffs onto `Head`, while `updateGlbCharacter(rig, state)` drives all 9 expressions, 9 actions, and billowing cloak wind deterministically from `timeSec`.
 - **Atmospheric Particles:** `createAtmosphericParticles({ count, spreadX, spreadY, spreadZ, center, color, size, riseSpeed, seed })` adds drifting 3D embers, arcane motes, or moonlight dust.
 - **Custom Stereo Foley & Act-Synced Score:**
-  - Run `node skills/odin-vc/scripts/fetch-cc0-sfx.mjs --out "<project>/media/sfx"` to pull Wikimedia Commons CC0/CC-BY foley WAVs (normalized to 48 kHz stereo with physical-modeled stereo fallback).
-  - Reference project foley directly in `sfxCues` via `${prefix}/media/sfx/<name>.wav` (`AudioMix` routes any `cue.sound` containing `/` straight to `staticFile(cue.sound)`).
-  - Generate an act-synced stereo score (`<project>/generate-score.ts` -> `<project>/bgm.mp3`; `^generate-.*\.ts$` is automatically excluded from browser `tsc`/Webpack) and pass `bgm={`${prefix}/bgm.mp3`}` with `bgmVolume={0.22}` (`AudioMix` ducks BGM by 52% during narration).
+  - Use OdinVC's 3-Pillar Hybrid SFX Engine (`odin-vc.mjs sfx fetch` for Openverse CC0 real foley, `sfx make` for CPU-only `earshot` precision SFX, `vault/*` + `hitAtFrame` apex-sync in `AudioMix`) alongside an act-synced stereo score (`<project>/bgm.mp3`, `bgmVolume={0.18}`, `bgmDuckAmount={0.62}`).
+
+---
+
+## 5. v3 Studio Look-Dev Kit, 2-Bone IK & Causal Mechanical Coupling (`LookDev3D` + `HeroRigIK`)
+
+Prefer `@odin/core`'s **Look-Dev v3** primitives over flat `MeshToonMaterial` + thick hulls whenever crafting Pixar/Blender-grade stylized 3D explainers or recreating 3D reference Reels:
+
+- **Cinema Post-Processing (`createLookDevPipeline`):** Combines `RenderPass` → **`GTAOPass`** (Ground-Truth Ambient Occlusion contact shadows in room corners and joints — eliminates the floating low-budget CGI look) → **`UnrealBloomPass`** (real HDR halation on lightbulbs, sparks, and energized wires) → **`OutputPass`** (`ACESFilmicToneMapping`) + `RoomEnvironment` PMREM reflections + `2048×2048` `PCFSoftShadowMap`.
+- **Storybook PBR + Hair-Thin Ink (`pbrMat`, `addFineInk`, procedural Albedo+Bump maps):** Use `makeWoodPlankMaps`, `makeWallpaperMaps`, `makeBrickWallMaps`, `makeDamConcreteMaps`, `makeMeadowGrassMaps`, `makeConcentricRugMap`, and `makeCheckerTileMap` with subtle `addFineInk(mesh, { hull: true, hullScale: 1.022 })` / `{ creases: true }` instead of flat untextured cubes.
+- **2-Bone Analytical IK Character Rig (`createHeroRigIK` + `solveTwoBoneIK`):** Pass any prop's exact `worldPosition` into `leftHandWorldTarget` / `rightHandWorldTarget` so hands **physically lock onto cranks, switches, valves, and levers across full 360° motion** with organic elbow bending, torso weight lean, and curved eye-tracking catchlights.
+- **Custom GLSL Mechanical Shaders:** Use `createFlowingWaterMaterial()` (supports variable-speed integrated `uPhase` for live valve throttling, waterfalls, rivers, and glass penstocks) and `createElectricFlowMaterial()` (HDR plasma flow beads that halt immediately on open circuits and bloom brightly when closed) + `buildSparkStar()` + `buildDetailedWheel()`.
+- **Causal Mechanical Coupling Law (`integrateAngularVelocity`):** Drive every connected physical chain (gate blade → water column width/velocity → turbine RPM → splash density → output electricity) from **one shared physical state variable** per beat. Always use `integrateAngularVelocity(frame, startFrame, omegaAtFrame)` for variable-speed rotating machinery so decelerating never reverses rotation.
+- **Dedicated Clean Per-Shot Stages:** Separate indoor cutaways, X-ray cross-sections, and outdoor panoramas into clean toggled `THREE.Group` stages (never cramming sets inches apart where the camera clips walls or props).

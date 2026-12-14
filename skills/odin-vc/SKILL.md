@@ -10,7 +10,7 @@ description: >
   real-foley SFX vault + multi-layer mixing, and mood-synced audio.
 ---
 
-# OdinVC — Video Generator & Editor Skill (v4.9)
+# OdinVC — Video Generator & Editor Skill (v5.0)
 
 Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--format 9:16`, `--no-hw`, `--draft`, `--master` supported) in `./odin-vc-output/<slug>/` using Remotion + 100% TypeScript / Node.js.
 
@@ -32,7 +32,7 @@ Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--for
 | **2D Storybook Cel** | `/odin-vc-storybook` · `@storybook` | Cute mascot biology/characters (`StorybookCanvas`, `CelSphere`, `CartoonFace`) | `references/storybook.md` |
 | **3D Pixar Flythrough** | `/odin-vc-pixar3d` · `@pixar3d` | Flagship volumetric 3D camera journeys (`Cinema3DStage`, `ActModule`, Three.js) | `references/cinema-3d.md` |
 | **Pixel 3D Mechanical** | `/odin-vc-pixel3d` · `@pixel3d` | 30s 9:16 60fps silent-first pixelated 3D cutaways (`Pixel3DStage`, 4-band toon, X-ray HUD) | `references/pixel-3d.md` |
-| **3D Story Diorama** | `/odin-vc-story3d` · `@story3d` | Fast-cut 9:16 cel-outlined 3D story Reels (`Story3DStage`, 30+ camera cuts, 3D cutaways, full-bodied 3D characters) | `references/story-3d.md` |
+| **3D Story Diorama** | `/odin-vc-story3d` · `@story3d` | Cel/PBR 3D story Reels (`Story3DStage`, `LookDev3D` GTAO/Bloom/GLSL/IK, `HeroRigIK`, X-ray cutaways, causal physics) | `references/story-3d.md` |
 
 *(Engineering guardrails for all compositions live in `references/remotion-standards.md`.)*
 
