@@ -11,7 +11,7 @@ description: >
   transparent captions, a 3-pillar hybrid SFX engine, and mood-synced audio.
 ---
 
-# OdinVC — Video Generator & Editor Skill (v5.1)
+# OdinVC — Video Generator & Editor Skill (v6.0)
 
 Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--format 9:16`, `--no-hw`, `--draft`, `--master` supported) in `./odin-vc-output/<slug>/` using Remotion + 100% TypeScript / Node.js.
 
@@ -32,7 +32,8 @@ OdinVC ships with **zero forced preset visual styles** — direct freely from sc
 
 | Toolbox Layer | Core Primitives (`@odin/core`) | Technical Reference |
 | :--- | :--- | :--- |
-| **3D Look-Dev v3 & IK** | `LookDev3D` (`GTAOPass`, `UnrealBloomPass`, `ACESFilmic`, PBR Albedo+Bump, GLSL water/electric shaders, `integrateAngularVelocity`), `HeroRigIK` (2-Bone IK), `Story3DStage` | `references/story-3d.md` |
+| **Blender 5.x Cinema Engine** | `odin-vc.mjs blender` (`odin_blender.py`: EEVEE Next RTX Raytraced GI, AgX Filmic, Poly Haven CC0 HDRI/4K PBR, Real Water Shader, Grounded Terrain, DOF Bokeh) + `<BlenderShotStage>` | `references/blender-cinema.md` |
+| **3D Look-Dev v3 & IK (WebGL)** | `LookDev3D` (`GTAOPass`, `UnrealBloomPass`, `ACESFilmic`, PBR Albedo+Bump, `createRealisticWaterMaterial`, `createGroundedTerrain`, `placeOnGround`), `HeroRigIK` (2-Bone IK), `Story3DStage` | `references/story-3d.md` |
 | **3D Volumetric / Cutaway** | `Cinema3DStage`, `Pixel3DStage`, `ActModule`, Fresnel & ghost-shell shaders | `references/cinema-3d.md`, `references/pixel-3d.md` |
 | **2D Vector & Character Cel** | `CinemaCanvas`, `CameraRig`, `morphPolygons`, `StorybookCanvas`, `CelSphere`, `CartoonFace` | `references/motion-system.md`, `references/storybook.md` |
 | **Voice & Studio Humanizer** | Local `F5-TTS` voice cloning + Pedalboard humanizer + 10 acoustic environments + Edge TTS | `references/voices.md` |

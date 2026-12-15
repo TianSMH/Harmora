@@ -594,19 +594,52 @@ async function fetchGithubAsset(repo: string, branch: string, file: string): Pro
   return dest;
 }
 
-function detectPeakDb(audioPath: string): number {
+function detectAudioLevels(audioPath: string): { peakDb: number; meanDb: number } {
   const res = spawnSync("ffmpeg", ["-i", audioPath, "-af", "volumedetect", "-f", "null", "-"], {
     encoding: "utf8",
   });
-  const m = (res.stderr || "").match(/max_volume:\s*([-\d.]+)\s*dB/i);
-  return m ? parseFloat(m[1]) : -1.5;
+  const stderr = res.stderr || "";
+  const pm = stderr.match(/max_volume:\s*([-\d.]+)\s*dB/i);
+  const mm = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
+  return {
+    peakDb: pm ? parseFloat(pm[1]) : -1.5,
+    meanDb: mm ? parseFloat(mm[1]) : -20.0,
+  };
+}
+
+function detectPeakDb(audioPath: string): number {
+  return detectAudioLevels(audioPath).peakDb;
+}
+
+/**
+ * Checks whether a clip has harsh, ear-fatiguing high-mid energy (2.2-6 kHz, e.g. kettles/whistles/sirens)
+ * by comparing bandpassed 2.2-6 kHz RMS against fullband RMS.
+ */
+function isPiercingHighMid(audioPath: string, fullMeanDb: number): boolean {
+  const res = spawnSync(
+    "ffmpeg",
+    ["-i", audioPath, "-af", "highpass=f=2200,lowpass=f=6500,volumedetect", "-f", "null", "-"],
+    { encoding: "utf8" }
+  );
+  const mm = (res.stderr || "").match(/mean_volume:\s*([-\d.]+)\s*dB/i);
+  if (!mm) return false;
+  const hiMeanDb = parseFloat(mm[1]);
+  // If >40% of energy lives in the piercing 2.2-6.5kHz ear-sensitivity peak (within 4.5 dB of fullband RMS)
+  return Number.isFinite(hiMeanDb) && hiMeanDb > fullMeanDb - 4.5;
 }
 
 function masterToVaultWav(
   ffmpegArgs: string[],
   outWav: string,
-  options: { maxDurSec?: number; trimStartSilence?: boolean; postFilter?: string }
-): { durationMs: number; peakDb: number; apexMs: number } {
+  options: {
+    maxDurSec?: number;
+    trimStartSilence?: boolean;
+    postFilter?: string;
+    targetMeanRmsDb?: number;
+    targetPeakDb?: number;
+    tameHighs?: boolean;
+  }
+): { durationMs: number; peakDb: number; meanDb: number; apexMs: number; deHarshed: boolean } {
   fs.mkdirSync(path.dirname(outWav), { recursive: true });
   const stage1 = `${outWav}.s1.wav`;
 
@@ -645,9 +678,23 @@ function masterToVaultWav(
     fs.renameSync(stage1, stage2);
   }
 
-  const rawPeak = detectPeakDb(stage2);
-  const targetPeak = -1.5;
-  const gainDb = Number.isFinite(rawPeak) ? Math.max(-18, Math.min(24, targetPeak - rawPeak)) : 0;
+  // Dual Peak + RMS Perceptual Loudness Balancing!
+  // Prevents sustained horns, sirens, or kettles from blasting +12-16dB louder than transient foley & narration.
+  const raw = detectAudioLevels(stage2);
+  const harsh = Boolean(options.tameHighs) || isPiercingHighMid(stage2, raw.meanDb);
+  const targetPeak = options.targetPeakDb ?? -2.0;
+  const targetMeanRms = options.targetMeanRmsDb ?? (harsh ? -22.5 : -20.0);
+
+  const gainForPeak = Number.isFinite(raw.peakDb) ? targetPeak - raw.peakDb : 0;
+  const gainForRms = Number.isFinite(raw.meanDb) ? targetMeanRms - raw.meanDb : 0;
+  const gainDb = Math.max(-28, Math.min(20, Math.min(gainForPeak, gainForRms)));
+
+  const finalFilters: string[] = [];
+  if (harsh) {
+    // Smooth Fletcher-Munson ear-protection shelf on piercing 2.5-6 kHz frequencies (kettles, whistles, alarms)
+    finalFilters.push("equalizer=f=3200:t=q:w=1.2:g=-4.5", "equalizer=f=5200:t=q:w=1.4:g=-3.5");
+  }
+  finalFilters.push(`volume=${gainDb.toFixed(2)}dB`, "alimiter=limit=0.88:attack=2:release=40");
 
   const res3 = spawnSync(
     "ffmpeg",
@@ -656,7 +703,7 @@ function masterToVaultWav(
       "-i",
       stage2,
       "-af",
-      `volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.89:attack=2:release=40`,
+      finalFilters.join(","),
       "-ar",
       "48000",
       "-ac",
@@ -672,10 +719,13 @@ function masterToVaultWav(
     throw new Error(`FFmpeg normalize failed for ${path.basename(outWav)}:\n${res3.stderr}`);
   }
 
+  const finalLevels = detectAudioLevels(outWav);
   return {
     durationMs: probeDurationMs(outWav),
-    peakDb: detectPeakDb(outWav),
+    peakDb: finalLevels.peakDb,
+    meanDb: finalLevels.meanDb,
     apexMs: measureWavApexMs(outWav),
+    deHarshed: harsh,
   };
 }
 
@@ -1026,6 +1076,7 @@ async function cmdFetchOpenverse(
   const stats = masterToVaultWav(ffInputArgs, outWav, {
     trimStartSilence: !allowAmbience,
     maxDurSec,
+    targetMeanRmsDb: allowAmbience ? -24.5 : -20.5,
   });
 
   let cueName = outWav;
@@ -1040,8 +1091,62 @@ async function cmdFetchOpenverse(
   }
 
   console.log(
-    `[odin-vc:sfx] ✓ ${cueName} | ${stats.durationMs}ms | apex ${stats.apexMs}ms | peak ${stats.peakDb.toFixed(1)}dB | openverse-cc0(${chosen.source}): "${chosen.title}"`
+    `[odin-vc:sfx] ✓ ${cueName} | ${stats.durationMs}ms | apex ${stats.apexMs}ms | rms ${stats.meanDb.toFixed(1)}dB | peak ${stats.peakDb.toFixed(1)}dB${stats.deHarshed ? " [de-harshed]" : ""} | openverse-cc0(${chosen.source}): "${chosen.title}"`
   );
+}
+
+// =========================================================================
+// SUBCOMMAND: `odin-vc.mjs sfx balance --project <dir>`
+// Loudness-balances every project SFX WAV to uniform perceptual RMS so no
+// sustained horn, whistle, or ambience ever blasts louder than voice/foley!
+// =========================================================================
+function cmdBalanceProjectSfx(flags: Record<string, string | boolean>): void {
+  const projFlag = getStringFlag(flags, "project");
+  const dirFlag = getStringFlag(flags, "dir");
+  const sfxDir = dirFlag
+    ? path.resolve(dirFlag)
+    : projFlag
+      ? path.join(path.resolve(projFlag), "media", "sfx")
+      : resolveCustomSfxDir();
+
+  if (!fs.existsSync(sfxDir)) {
+    console.log(`[odin-vc:sfx] No SFX folder found at ${sfxDir}`);
+    return;
+  }
+
+  const wavs = fs
+    .readdirSync(sfxDir)
+    .filter((f) => /\.wav$/i.test(f) && !f.endsWith(".s1.wav") && !f.endsWith(".s2.wav"))
+    .sort();
+
+  if (wavs.length === 0) {
+    console.log(`[odin-vc:sfx] No .wav files found in ${sfxDir}`);
+    return;
+  }
+
+  console.log(`[odin-vc:sfx:balance] Auditing & RMS-balancing ${wavs.length} SFX clip(s) in ${sfxDir}...`);
+  for (const file of wavs) {
+    const full = path.join(sfxDir, file);
+    const before = detectAudioLevels(full);
+    const durMs = probeDurationMs(full);
+    const lower = file.toLowerCase();
+    const isAmbience = durMs >= 3600 || /\b(wind|rain|ocean|wave|rumble|ambience|room|hum|storm)\b/.test(lower);
+    const isTonal = /\b(horn|foghorn|whistle|kettle|siren|alarm|scream|bell|drop|sub|boom|riser|cinematic)\b/.test(lower);
+    const isShrill = /\b(whistle|kettle|siren|alarm|scream)\b/.test(lower);
+    const targetRms = isAmbience ? -24.5 : isShrill ? -23.5 : isTonal ? -21.5 : -20.0;
+
+    const tmpOut = `${full}.bal.wav`;
+    const after = masterToVaultWav(["-i", full], tmpOut, {
+      trimStartSilence: false,
+      targetMeanRmsDb: targetRms,
+      targetPeakDb: isTonal ? -4.5 : -2.0,
+      tameHighs: isShrill,
+    });
+    fs.renameSync(tmpOut, full);
+    console.log(
+      `[odin-vc:sfx:balance]   ✓ ${file.padEnd(24)} rms ${before.meanDb.toFixed(1)} → ${after.meanDb.toFixed(1)} dB | peak ${before.peakDb.toFixed(1)} → ${after.peakDb.toFixed(1)} dB${after.deHarshed ? " [de-harshed]" : ""}`
+    );
+  }
 }
 
 async function cmdRebuildVault(rebuild: boolean): Promise<void> {
@@ -1116,6 +1221,9 @@ Usage:
 
   node skills/odin-vc/scripts/odin-vc.mjs sfx fetch "<query>" --name <slug> [--max-dur 3.5] [--pick 0] [--ambience] [--out <dir>]
       Fetch & permanently cache real human-recorded CC0 audio from Openverse (5M+ Freesound library, zero API keys)
+
+  node skills/odin-vc/scripts/odin-vc.mjs sfx balance --project <dir>
+      RMS loudness-balance & de-harsh every WAV in <project>/media/sfx/ so no horn, whistle, or ambience overpowers narration
 `);
 }
 
@@ -1125,6 +1233,11 @@ async function main() {
 
   if (hasFlag(flags, "help") || hasFlag(flags, "h")) {
     printSfxUsage();
+    return;
+  }
+
+  if (sub === "balance") {
+    cmdBalanceProjectSfx(flags);
     return;
   }
 

@@ -165,6 +165,26 @@ async function main() {
     warnings.push(`Video duration ${(actualDurationMs / 1000).toFixed(1)}s exceeds 90s.`);
   }
 
+  // 2b. Per-SFX Loudness Balance Audit (flags sustained horns/whistles/ambiences louder than narration!)
+  const projectSfxDir = path.join(projectDir, "media", "sfx");
+  if (fs.existsSync(projectSfxDir)) {
+    const sfxWavs = fs.readdirSync(projectSfxDir).filter((f) => /\.wav$/i.test(f));
+    for (const wav of sfxWavs) {
+      const probe = spawnSync(
+        "ffmpeg",
+        ["-i", path.join(projectSfxDir, wav), "-af", "volumedetect", "-f", "null", "-"],
+        { encoding: "utf8" }
+      );
+      const mm = (probe.stderr || "").match(/mean_volume:\s*([-\d.]+)\s*dB/i);
+      const meanDb = mm ? parseFloat(mm[1]) : -22;
+      if (Number.isFinite(meanDb) && meanDb > -16.5) {
+        warnings.push(
+          `Loud SFX "${wav}" (mean RMS ${meanDb.toFixed(1)} dB > -16.5 dB ceiling — will overpower voice!). Run: node skills/odin-vc/scripts/odin-vc.mjs sfx balance --project "${projectDir}"`
+        );
+      }
+    }
+  }
+
   const audioSyncPassed = issues.length === 0;
   if (!audioSyncPassed) {
     console.error("[odin-vc:qa] Audio/timing sync FAILED:", issues.join(" | "));

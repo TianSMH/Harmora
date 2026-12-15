@@ -77,6 +77,13 @@ Choose whichever backbone fits the project (you can also mix them):
   - **Foley / Mechanical:** `vault/glass-shatter`, `vault/ceramic-crash`, `vault/paper-rip`, `vault/paper-flip`, `vault/water-splash`, `vault/comic-bonk`, `vault/bell-ding`, `vault/cash-register`, `vault/footstep-hard`, `vault/door-slam`, `vault/switch-heavy`, `vault/spark-zap`
 - **Apex-Synced Placement (`hitAtFrame`):** Pass `hitAtFrame: <cutOrImpactFrame>` on any `SfxCue` (auto-reads `VAULT_APEX_MS` for `vault/*`, or pass explicit `apexMs` reported by `sfx fetch`/`sfx make`) so whooshes, risers, and real foley peaks land with `0ms` offset on the exact visual frame.
 - **Use `sfxLayer` Pro Stacking Presets from `@odin/core`:** Spread multi-layer hits straight into `AudioMix` `sfxCues` — `sfxLayer.cinematicHit(f)`, `sfxLayer.whipCut(f)` (apex-synced), `sfxLayer.popReveal(f, vol, pitchStep)`, `sfxLayer.popCascade(f, count, step)`, `sfxLayer.toggle(f, on)`, `sfxLayer.riserIntoHit(hitF)` (apex-synced), `sfxLayer.crashFoley(f)`, `sfxLayer.rewind(f)`, and `sfxLayer.typingBurst(f, count)`.
+- **Perceptual RMS Loudness Balance (Mandatory — ZERO random ear-blasts!):**
+  - `sfx fetch`, `sfx make`, and the offline vault all normalize via dual **Peak + RMS perceptual balancing** (`-20 to -24.5 dB` mean RMS ceiling) plus automatic Fletcher-Munson de-harshing (`2.5–6 kHz`) on piercing whistles, kettles, sirens, and alarms so sustained horns/booms never overpower transient foley or voiceover.
+  - Before QA/render, always run:
+    ```powershell
+    node skills/odin-vc/scripts/odin-vc.mjs sfx balance --project "./odin-vc-output/<slug>"
+    ```
+  - `odin-vc.mjs qa` automatically audits every WAV in `<project>/media/sfx/` and flags any clip whose mean RMS exceeds `-16.5 dB`. `AudioMix` also applies automatic gentle voice-protection ducking (`duckDuringVoice: 0.26` default) so narration always stays crisp and dominant.
 - **Pitch variation & voice-aware ducking:** Pass `playbackRate` (`0.94..1.12`) so repeated clicks/pops never sound robotic, and pass `duckDuringVoice` (`0.3..0.5`) on risers or ambient textures so they gently yield whenever your narrator speaks.
 - **Exercise restraint:** Never spam whooshes on every cut. On calm, dreamy, or minimalist editorial edits, let voice phrasing, natural room tone, and music carry the rhythm — reserve SFX strictly for physical transitions and key emphasis beats.
 - **Voice clarity & headroom:** `AudioMix` automatically ducks BGM under spoken words (`bgmDuckAmount`, default `0.56`). Always check `render.ts`'s automatic post-render `ffprobe` + `volumedetect` verification (`max_volume <= -0.5 dB`, zero clipping).

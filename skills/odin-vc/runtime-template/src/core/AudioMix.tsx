@@ -100,11 +100,11 @@ export function resolveSfxSrc(sound: string): string {
  *   sfxCues={[...sfxLayer.riserIntoHit(90), ...sfxLayer.popCascade(120, 3, 6)]}
  */
 export const sfxLayer = {
-  /** Layered real impact + sub-bass drop for bold title cards & hero reveals. */
-  cinematicHit(frame: number, volume = 0.42): SfxCue[] {
+  /** Layered real impact + sub-bass drop for bold title cards & hero reveals (balanced below narration). */
+  cinematicHit(frame: number, volume = 0.28): SfxCue[] {
     return [
       { frame: Math.max(0, frame), sound: "vault/impact-cinematic", volume, playbackRate: 1.0 },
-      { frame: Math.max(0, frame), sound: "vault/drop-sub", volume: volume * 0.85, playbackRate: 0.96 },
+      { frame: Math.max(0, frame), sound: "vault/drop-sub", volume: volume * 0.72, playbackRate: 0.96 },
     ];
   },
 
@@ -281,10 +281,12 @@ export const AudioMix = ({
           startFrame = Math.max(0, Math.round(cue.frame ?? 0));
         }
         const clipFrames = Math.max(2, Math.round(cue.durationInFrames ?? defaultSfxFrames));
-        const baseVol = cue.volume ?? 0.28;
+        const baseVol = Math.max(0, Math.min(0.85, cue.volume ?? 0.26));
         const fadeIn = Math.max(0, Math.round(cue.fadeInFrames ?? 0));
         const fadeOut = Math.max(0, Math.round(cue.fadeOutFrames ?? 0));
-        const voiceDuck = Math.max(0, Math.min(0.8, cue.duckDuringVoice ?? 0));
+        // Automatic gentle voice-protection ducking (-2.6 dB) whenever narration is speaking
+        // unless caller explicitly sets duckDuringVoice: 0 for a deliberate non-spoken accent.
+        const voiceDuck = Math.max(0, Math.min(0.8, cue.duckDuringVoice ?? 0.26));
         const startFrom = cue.startFromSec ? Math.max(0, Math.round(cue.startFromSec * fps)) : undefined;
 
         const needsDynamicVolume = fadeIn > 0 || fadeOut > 0 || (voiceDuck > 0 && hasNarration);

@@ -23,3 +23,4 @@ export * from "./Story3D";
 export * from "./Story3DStage";
 export * from "./LookDev3D";
 export * from "./HeroRigIK";
+export * from "./BlenderShotStage";
