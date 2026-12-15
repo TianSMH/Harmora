@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { renderMedia, selectComposition } from "@remotion/renderer";
+import { applyStudioMaster, measureAudioTelemetry } from "./audio-master";
 import {
   applyRenderOverrides,
   getOrBuildBundle,
@@ -13,43 +14,6 @@ import {
   resolveRuntimeDir,
   syncActiveProject,
 } from "./shared";
-
-function applyLoudnormMaster(filePath: string): void {
-  const dir = path.dirname(filePath);
-  const ext = path.extname(filePath) || ".mp4";
-  const base = path.basename(filePath, ext);
-  const tmpPath = path.join(dir, `.${base}.master-tmp${ext}`);
-
-  const ff = spawnSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-i",
-      filePath,
-      "-c:v",
-      "copy",
-      "-af",
-      "loudnorm=I=-14:TP=-1.0:LRA=11",
-      "-ar",
-      "48000",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "192k",
-      "-movflags",
-      "+faststart",
-      tmpPath,
-    ],
-    { encoding: "utf8" }
-  );
-
-  if (ff.status !== 0 || !fs.existsSync(tmpPath)) {
-    fs.rmSync(tmpPath, { force: true });
-    throw new Error(`ffmpeg --master loudnorm failed:\n${ff.stderr}`);
-  }
-
-  fs.renameSync(tmpPath, filePath);
-}
 
 function verifyRenderedOutput(filePath: string): void {
   const probe = spawnSync(
@@ -96,21 +60,16 @@ function verifyRenderedOutput(filePath: string): void {
 
   let audioSummary = "audio=none";
   if (aStream) {
-    const vol = spawnSync(
-      "ffmpeg",
-      ["-hide_banner", "-i", filePath, "-vn", "-af", "volumedetect", "-f", "null", "-"],
-      { encoding: "utf8" }
-    );
-    const stderr = vol.stderr ?? "";
-    const meanM = stderr.match(/mean_volume:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dB/i);
-    const maxM = stderr.match(/max_volume:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dB/i);
-    const meanDb = meanM ? parseFloat(meanM[1]) : null;
-    const maxDb = maxM ? parseFloat(maxM[1]) : null;
-    const headroomOk = maxDb === null || maxDb <= -0.5;
-    audioSummary = `audio=${aStream.codec_name ?? "?"} ${aStream.sample_rate ?? "?"}Hz ${aStream.channels ?? "?"}ch mean=${meanDb ?? "?"}dB peak=${maxDb ?? "?"}dB (${headroomOk ? "headroom OK" : "CLIP RISK"})`;
+    const tel = measureAudioTelemetry(filePath);
+    const tpk = tel.truePeakDbtp ?? tel.maxDb;
+    const headroomOk = tpk === null || tpk <= -0.5;
+    const lufsLabel = tel.integratedLufs !== null ? `I=${tel.integratedLufs.toFixed(1)}LUFS` : `mean=${tel.meanDb ?? "?"}dB`;
+    const lraLabel = tel.lraLu !== null ? ` LRA=${tel.lraLu.toFixed(1)}LU` : "";
+    const peakLabel = tel.truePeakDbtp !== null ? `TPK=${tel.truePeakDbtp.toFixed(1)}dBTP` : `peak=${tel.maxDb ?? "?"}dB`;
+    audioSummary = `audio=${aStream.codec_name ?? "?"} ${aStream.sample_rate ?? "?"}Hz ${aStream.channels ?? "?"}ch ${lufsLabel}${lraLabel} ${peakLabel} (${headroomOk ? "headroom OK" : "CLIP RISK"})`;
     if (!headroomOk) {
       console.warn(
-        `[odin-vc:render] WARNING: Audio peak ${maxDb} dB exceeds -0.5 dB headroom ceiling. Re-run with --master or lower AudioMix levels.`
+        `[odin-vc:render] WARNING: Audio true peak ${tpk} dB exceeds -0.5 dB ceiling. Re-run with studio mastering or lower AudioMix levels.`
       );
     }
   }
@@ -133,7 +92,9 @@ async function main() {
   const crfFlag = getStringFlag(flags, "crf");
   const isDraft = hasFlag(flags, "draft");
   const noHw = hasFlag(flags, "no-hw");
-  const masterAudio = hasFlag(flags, "master");
+  const noMaster = hasFlag(flags, "no-master");
+  // 2-pass linear -14 LUFS / -1.0 dBTP studio mastering is DEFAULT ON for final renders (drafts stay fast unless --master is passed)
+  const masterAudio = hasFlag(flags, "master") || (!isDraft && !noMaster);
   const concFlag = getStringFlag(flags, "concurrency");
 
   const defaultConc = Math.max(4, Math.min(10, Math.round(os.cpus().length * 0.75)));
@@ -179,6 +140,8 @@ async function main() {
       serveUrl,
       codec: "h264",
       audioCodec: "aac",
+      sampleRate: 48000,
+      audioBitrate: masterAudio ? "320k" : "192k",
       ...(useHardware && !useExplicitCrf
         ? { videoBitrate: isDraft ? "3500k" : "8000k" }
         : { crf: Number.isNaN(crf) ? 18 : crf }),
@@ -215,8 +178,18 @@ async function main() {
   }
 
   if (masterAudio) {
-    console.log(`[odin-vc:render] Applying EBU R128 loudnorm mastering (-14 LUFS / -1.0 dBTP)...`);
-    applyLoudnormMaster(outputLocation);
+    const narrationPath = path.join(projectDir, "narration.mp3");
+    const isVoiced = timing.provider !== "silent" && fs.existsSync(narrationPath);
+    console.log(
+      `[odin-vc:render] Applying 2-pass linear studio master (-14.0 LUFS / -1.0 dBTP, 48kHz, <120Hz mono-bass, glue${isVoiced ? ", Hybrid Voiced vocal-pocket" : ""})...`
+    );
+    applyStudioMaster(outputLocation, {
+      targetLufs: -14.0,
+      truePeakDb: -1.4,
+      lra: 8.0,
+      narrationPath: isVoiced ? narrationPath : undefined,
+      audioBitrate: "256k",
+    });
   }
 
   verifyRenderedOutput(outputLocation);

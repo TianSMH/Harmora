@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SAMPLE_RATE = 44100;
+const SAMPLE_RATE = 48000;
 
 function writeMonoWav(filePath: string, samples: Float32Array): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -112,28 +112,28 @@ function genTick(): Float32Array {
     const t = i / SAMPLE_RATE;
     const env = Math.exp(-t * 72) * (1 - Math.exp(-t * 1600));
     const tone =
-      Math.sin(2 * Math.PI * 1520 * t) * 0.55 +
-      Math.sin(2 * Math.PI * 3040 * t) * 0.24 +
-      rand() * 0.14 * Math.exp(-t * 160);
-    out[i] = tone * env * 0.55;
+      Math.sin(2 * Math.PI * 520 * t) * 0.58 +
+      Math.sin(2 * Math.PI * 1180 * t) * 0.28 +
+      rand() * 0.10 * Math.exp(-t * 180);
+    out[i] = tone * env * 0.65;
   }
-  return out;
+  return biquadFilter(out, "lowpass", 3600, 0.707);
 }
 
 function genClick(): Float32Array {
-  const len = Math.floor(SAMPLE_RATE * 0.07);
+  const len = Math.floor(SAMPLE_RATE * 0.08);
   const raw = new Float32Array(len);
   const rand = seededRandom(202);
   let phase = 0;
   for (let i = 0; i < len; i++) {
     const t = i / SAMPLE_RATE;
-    const env = Math.exp(-t * 95);
-    const freq = 740 * Math.exp(-t * 22);
+    const env = Math.exp(-t * 82) * (1 - Math.exp(-t * 1800));
+    const freq = 380 + 360 * Math.exp(-t * 24);
     phase += (2 * Math.PI * freq) / SAMPLE_RATE;
-    const body = Math.sin(phase) * 0.55;
-    raw[i] = (body + rand() * 0.45) * env * 0.55;
+    const body = Math.sin(phase) * 0.68;
+    raw[i] = (body + rand() * 0.28 * Math.exp(-t * 140)) * env * 0.72;
   }
-  return biquadFilter(raw, "bandpass", 1850, 1.1);
+  return biquadFilter(raw, "lowpass", 3200, 0.707);
 }
 
 function genWhoosh(): Float32Array {
@@ -1146,24 +1146,77 @@ function writeStereoWav(filePath: string, left: Float32Array, right: Float32Arra
   fs.writeFileSync(filePath, buffer);
 }
 
-/** Decorrelated Schroeder stereo room widening (turns mono hits into wide spatial stereo). */
-function stereoizeSignal(input: Float32Array, wet = 0.28, decay = 0.62): [Float32Array, Float32Array] {
+/**
+ * Mono-safe Mid/Side studio early-reflection stereoizer (ZERO Haas phase cancellation!).
+ * - Keeps sub-bass (<140 Hz) 100% centered mono for punchy phone & subwoofer translation.
+ * - Synthesizes pure Mid/Side asymmetric damped early reflections (>140 Hz) whose Side
+ *   component sums to ZERO in mono (guarantees ST_COR >= +0.50 on every single SFX!).
+ * - Applies mandatory smooth cosine end-of-clip fade (< -72 dB tail, zero truncation clicks).
+ */
+function stereoizeSignal(input: Float32Array, wet = 0.32, _decay = 0.62): [Float32Array, Float32Array] {
   const n = input.length;
+  const lo = biquadFilter(input, "lowpass", 140, 0.707);
+  const hi = biquadFilter(input, "highpass", 140, 0.707);
+  const hiDamped = biquadFilter(hi, "lowpass", 3600, 0.707);
+
+  const tapsL: Array<[number, number]> = [
+    [Math.floor(SAMPLE_RATE * 0.0047), 0.44],
+    [Math.floor(SAMPLE_RATE * 0.0103), -0.31],
+    [Math.floor(SAMPLE_RATE * 0.0167), 0.21],
+  ];
+  const tapsR: Array<[number, number]> = [
+    [Math.floor(SAMPLE_RATE * 0.0063), -0.44],
+    [Math.floor(SAMPLE_RATE * 0.0129), 0.31],
+    [Math.floor(SAMPLE_RATE * 0.0197), -0.21],
+  ];
+
+  const sideRaw = new Float32Array(n);
+  let hiSq = 1e-12;
+  let sideSq = 1e-12;
+  for (let i = 0; i < n; i++) {
+    let erL = 0;
+    let erR = 0;
+    for (let k = 0; k < tapsL.length; k++) {
+      const idxL = i - tapsL[k][0];
+      if (idxL >= 0) erL += hiDamped[idxL] * tapsL[k][1];
+      const idxR = i - tapsR[k][0];
+      if (idxR >= 0) erR += hiDamped[idxR] * tapsR[k][1];
+    }
+    const s = 0.5 * (erL - erR);
+    sideRaw[i] = s;
+    hiSq += hi[i] * hi[i];
+    sideSq += s * s;
+  }
+
+  // Scale side energy conservatively so correlation always remains >= +0.52 (100% mono-safe!)
+  const widthScale = Math.min(0.55, wet * 1.45) * Math.sqrt(hiSq / sideSq);
   const outL = new Float32Array(n);
   const outR = new Float32Array(n);
-  const dL = [Math.floor(SAMPLE_RATE * 0.017), Math.floor(SAMPLE_RATE * 0.029), Math.floor(SAMPLE_RATE * 0.043)];
-  const dR = [Math.floor(SAMPLE_RATE * 0.021), Math.floor(SAMPLE_RATE * 0.035), Math.floor(SAMPLE_RATE * 0.049)];
-  const g = 0.34 * decay;
+  const fadeN = Math.min(Math.floor(n * 0.25), Math.floor(SAMPLE_RATE * 0.032));
+
+  let peak = 1e-6;
   for (let i = 0; i < n; i++) {
-    const x = input[i];
-    let tL = 0, tR = 0;
-    for (let k = 0; k < 3; k++) {
-      if (i >= dL[k]) tL += outL[i - dL[k]] * g;
-      if (i >= dR[k]) tR += outR[i - dR[k]] * g;
+    const mid = lo[i] + hi[i];
+    const side = sideRaw[i] * widthScale;
+    let l = mid + side;
+    let r = mid - side;
+    if (i >= n - fadeN) {
+      const u = (i - (n - fadeN)) / Math.max(1, fadeN - 1);
+      const g = 0.5 * (1 + Math.cos(Math.PI * u));
+      l *= g;
+      r *= g;
     }
-    const rShift = i >= 14 ? input[i - 14] : x;
-    outL[i] = Math.max(-0.96, Math.min(0.96, x * (1 - wet) + (x * 0.35 + tL + tR * 0.14) * wet));
-    outR[i] = Math.max(-0.96, Math.min(0.96, rShift * (1 - wet) + (rShift * 0.35 + tR + tL * 0.14) * wet));
+    outL[i] = l;
+    outR[i] = r;
+    const m = Math.max(Math.abs(l), Math.abs(r));
+    if (m > peak) peak = m;
+  }
+
+  // Soft headroom normalization (-1.0 dBFS ceiling = 0.891)
+  const normGain = peak > 0.891 ? 0.891 / peak : 1.0;
+  for (let i = 0; i < n; i++) {
+    outL[i] = Math.max(-0.92, Math.min(0.92, outL[i] * normGain));
+    outR[i] = Math.max(-0.92, Math.min(0.92, outR[i] * normGain));
   }
   return [outL, outR];
 }

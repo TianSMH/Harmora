@@ -16,6 +16,7 @@ Commands:
   voice     Manage personal local F5-TTS voice profiles (setup, add, list, default, test)
   ref       Ingest a reference video/URL (yt-dlp + FFmpeg cuts/beats) for reference imitation
   sfx       Build/sync offline real-foley vault, custom drop-in SFX, & BGM stems
+  bgm       Compose 100% pure-code 48kHz multi-stem BGM (kinetic-pulse, velvet-focus, cinema-swell)
   blender   Headless Blender 5.x GPU Cinema Engine (status, qa contact-sheet, render MP4 shots)
   media     Fetch images, video clips, or commentary from the web
   tts       Synthesize per-scene narration + word timestamps -> narration.mp3 & timing.json
@@ -72,7 +73,7 @@ if (command === "sfx") {
   process.exit(res.status ?? 1);
 }
 
-const allowed = new Set(["voice", "ref", "media", "tts", "qa", "render", "blender"]);
+const allowed = new Set(["voice", "ref", "media", "tts", "qa", "render", "blender", "bgm"]);
 if (!allowed.has(command)) {
   console.error(`[odin-vc] Unknown command: ${command}`);
   printUsage();
@@ -86,7 +87,8 @@ const runtimeDir = ensureRuntime({
     command === "ref" ||
     command === "tts" ||
     command === "media" ||
-    command === "blender",
+    command === "blender" ||
+    command === "bgm",
   quiet: true,
 });
 

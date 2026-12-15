@@ -11,7 +11,9 @@ import { AudioMix } from "./AudioMix";
 import { SubtleGrain } from "./CinemaEffects";
 import { EditorialCaptions } from "./EditorialCaptions";
 import { getMoodAtFrame, type CinemaMood } from "./palettes";
+import { ReelCaptions } from "./ReelCaptions";
 import type { TimingData } from "./types";
+import { WhisperCaptions } from "./WhisperCaptions";
 
 export const CinemaModeContext = createContext(false);
 
@@ -93,7 +95,10 @@ export const CinemaCanvas = ({
   Children.forEach(children, (child) => {
     if (
       isValidElement(child) &&
-      (child.type === EditorialCaptions || child.type === AudioMix)
+      (child.type === EditorialCaptions ||
+        child.type === ReelCaptions ||
+        child.type === WhisperCaptions ||
+        child.type === AudioMix)
     ) {
       overlayChildren.push(child);
     } else {

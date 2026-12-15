@@ -134,7 +134,7 @@ const VAULT_RECIPES: VaultRecipe[] = [
         { ...KENNEY_IMPACT, file: "addons/kenney impact sounds/impact_metal_heavy_002.ogg" },
       ],
       filterComplex:
-        "aevalsrc='0.78*sin(2*PI*(92*exp(-t*4.5)+36)*t)*exp(-t*2.1)*(1-exp(-t*180))':s=48000:d=1.6[sub];" +
+        "aevalsrc='0.78*sin(2*PI*((92/4.5)*(1-exp(-4.5*t))+36*t))*exp(-t*2.1)*(1-exp(-t*180))':s=48000:d=1.6[sub];" +
         "[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=1.15[p];" +
         "[1:a]aresample=48000,aformat=channel_layouts=stereo,lowpass=f=3200,volume=0.55[m];" +
         "[sub]aformat=channel_layouts=stereo[sb];" +
@@ -197,7 +197,7 @@ const VAULT_RECIPES: VaultRecipe[] = [
     source: {
       type: "lavfi",
       filterComplex:
-        "aevalsrc='0.9*sin(2*PI*(118*exp(-t*5.8)+34)*t)*exp(-t*1.85)*(1-exp(-t*220))+0.14*sin(2*PI*(236*exp(-t*5.8)+68)*t)*exp(-t*3.6)':s=48000:d=1.45[raw];" +
+        "aevalsrc='0.9*sin(2*PI*((118/5.8)*(1-exp(-5.8*t))+34*t))*exp(-t*1.85)*(1-exp(-t*220))+0.14*sin(4*PI*((118/5.8)*(1-exp(-5.8*t))+34*t))*exp(-t*3.6)':s=48000:d=1.45[raw];" +
         "[raw]lowpass=f=240,aformat=channel_layouts=stereo,afade=t=out:st=1.15:d=0.3[out]",
       maxDurSec: 1.45,
     },
@@ -317,7 +317,7 @@ const VAULT_RECIPES: VaultRecipe[] = [
       type: "layered",
       inputs: [{ ...KENNEY_UI, file: "addons/kenney_interface_sounds/scratch_002.wav" }],
       filterComplex:
-        "aevalsrc='0.35*sin(2*PI*(320+1900*pow(t/0.72,1.7)+140*sin(2*PI*38*t))*t)*sin(PI*min(1,t/0.72))':s=48000:d=0.72[whir];" +
+        "aevalsrc='0.35*sin(2*PI*(320*t+(1900*0.72/2.7)*pow(t/0.72,2.7)-(140/(2*PI*38))*cos(2*PI*38*t)))*sin(PI*min(1,t/0.72))':s=48000:d=0.72[whir];" +
         "[0:a]aresample=48000,areverse,asetrate=48000*1.45,aresample=48000,volume=0.85[scr];" +
         "[whir][scr]amix=inputs=2:duration=first:normalize=0,bandpass=f=1800:w=0.65,aformat=channel_layouts=stereo,afade=t=out:st=0.64:d=0.08[out]",
       maxDurSec: 0.74,
@@ -403,7 +403,7 @@ const VAULT_RECIPES: VaultRecipe[] = [
       inputs: [{ ...KENNEY_IMPACT, file: "addons/kenney impact sounds/impact_wood_heavy_001.ogg" }],
       filterComplex:
         "[0:a]aresample=48000,asetrate=48000*1.28,aresample=48000,aformat=channel_layouts=stereo[w];" +
-        "aevalsrc='0.7*sin(2*PI*(440*exp(-t*10)+195)*t)*exp(-t*12)*(1-exp(-t*400))':s=48000:d=0.45[h];" +
+        "aevalsrc='0.7*sin(2*PI*((440/10)*(1-exp(-10*t))+195*t))*exp(-t*12)*(1-exp(-t*400))':s=48000:d=0.45[h];" +
         "[h]aformat=channel_layouts=stereo[hs];" +
         "[w][hs]amix=inputs=2:duration=longest:normalize=0[out]",
       maxDurSec: 0.55,
@@ -541,17 +541,16 @@ export function measureWavApexMs(wavPath: string): number {
 
   const bytesPerFrame = channels * 2;
   const totalFrames = Math.floor(dataLen / bytesPerFrame);
-  const winFrames = Math.max(1, Math.round(sampleRate * 0.012)); // 12ms RMS window
-  const stepFrames = Math.max(1, Math.round(sampleRate * 0.003)); // 3ms stride
+  const winFrames = Math.max(1, Math.floor(sampleRate * 0.003)); // 3ms RMS window (matches qa.ts)
+  const stepFrames = Math.max(1, Math.floor(winFrames / 2)); // 1.5ms stride
 
   let bestEnergy = -1;
-  let bestCenterFrame = 0;
+  let bestStartFrame = 0;
 
-  for (let start = 0; start < totalFrames; start += stepFrames) {
-    const end = Math.min(totalFrames, start + winFrames);
+  const limit = Math.max(0, totalFrames - winFrames);
+  for (let start = 0; start <= limit; start += stepFrames) {
     let sumSq = 0;
-    let count = 0;
-    for (let f = start; f < end; f++) {
+    for (let f = start; f < start + winFrames; f++) {
       let frameSample = 0;
       const bytePos = dataStart + f * bytesPerFrame;
       for (let ch = 0; ch < channels; ch++) {
@@ -559,16 +558,14 @@ export function measureWavApexMs(wavPath: string): number {
       }
       frameSample /= channels;
       sumSq += frameSample * frameSample;
-      count++;
     }
-    const rms = count > 0 ? sumSq / count : 0;
-    if (rms > bestEnergy) {
-      bestEnergy = rms;
-      bestCenterFrame = start + Math.floor((end - start) / 2);
+    if (sumSq > bestEnergy) {
+      bestEnergy = sumSq;
+      bestStartFrame = start;
     }
   }
 
-  return Math.round((bestCenterFrame / sampleRate) * 1000);
+  return Number(((bestStartFrame / sampleRate) * 1000).toFixed(1));
 }
 
 async function downloadFile(url: string, dest: string): Promise<void> {
@@ -658,9 +655,7 @@ function masterToVaultWav(
     trimChain.push(options.postFilter);
   }
   if (options.maxDurSec) {
-    const fadeStart = Math.max(0.05, options.maxDurSec - 0.08).toFixed(3);
     trimChain.push(`atrim=0:${options.maxDurSec.toFixed(3)}`);
-    trimChain.push(`afade=t=out:st=${fadeStart}:d=0.08`);
   }
 
   const stage2 = `${outWav}.s2.wav`;
@@ -678,8 +673,11 @@ function masterToVaultWav(
     fs.renameSync(stage1, stage2);
   }
 
-  // Dual Peak + RMS Perceptual Loudness Balancing!
-  // Prevents sustained horns, sirens, or kettles from blasting +12-16dB louder than transient foley & narration.
+  // Dual Peak + RMS Perceptual Loudness Balancing + ACTUAL-DURATION Tail Fade (fixes end-click bug!)
+  const actualDurSec = Math.max(0.015, probeDurationMs(stage2) / 1000);
+  const fadeDur = Math.min(0.06, Math.max(0.008, actualDurSec * 0.25));
+  const fadeStart = Math.max(0.0, actualDurSec - fadeDur);
+
   const raw = detectAudioLevels(stage2);
   const harsh = Boolean(options.tameHighs) || isPiercingHighMid(stage2, raw.meanDb);
   const targetPeak = options.targetPeakDb ?? -2.0;
@@ -694,7 +692,11 @@ function masterToVaultWav(
     // Smooth Fletcher-Munson ear-protection shelf on piercing 2.5-6 kHz frequencies (kettles, whistles, alarms)
     finalFilters.push("equalizer=f=3200:t=q:w=1.2:g=-4.5", "equalizer=f=5200:t=q:w=1.4:g=-3.5");
   }
-  finalFilters.push(`volume=${gainDb.toFixed(2)}dB`, "alimiter=limit=0.88:attack=2:release=40");
+  finalFilters.push(
+    `volume=${gainDb.toFixed(2)}dB`,
+    `afade=t=out:curve=hsin:st=${fadeStart.toFixed(4)}:d=${fadeDur.toFixed(4)}`,
+    "alimiter=limit=0.88:attack=2:release=40"
+  );
 
   const res3 = spawnSync(
     "ffmpeg",
@@ -1190,6 +1192,27 @@ async function cmdRebuildVault(rebuild: boolean): Promise<void> {
     JSON.stringify({ version: "2.0", count: catalog.length, sounds: catalog }, null, 2)
   );
   writeVaultApexModule(skillDir, runtimeDir, catalog);
+
+  // Tier-B Pure-Code Physically-Modeled Velvet SFX Engine (31 mh-* + 10 upgraded legacy slots)
+  // Generates 48kHz stereo WAVs, updates CATALOG.json with full spectral/stereo QA metrics,
+  // and regenerates vaultApex.ts (VAULT_APEX_MS + VAULT_ROOT_HZ) with 0ms drift!
+  const py = resolveVoicePythonOrNull();
+  const synthEngine = path.join(skillDir, "scripts", "sfx-synth-engine.py");
+  if (py && fs.existsSync(synthEngine)) {
+    console.log(`[odin-vc:sfx-vault] Running 100% pure-code sfx-synth-engine.py (Miles Holden Velvet Tier)...`);
+    const synthRes = spawnSync(
+      py,
+      [synthEngine, "--vault-dir", skillVaultDir, "--runtime-dir", runtimeDir],
+      { stdio: "inherit" }
+    );
+    if (synthRes.status !== 0) {
+      throw new Error(`sfx-synth-engine.py failed with exit code ${synthRes.status}`);
+    }
+  } else {
+    console.warn(
+      `[odin-vc:sfx-vault] Warning: voice-env Python or sfx-synth-engine.py not found; skipping pure-code velvet synth pass.`
+    );
+  }
 
   copyDir(skillVaultDir, runtimeVaultDir);
 

@@ -1,14 +1,30 @@
 import { Audio, Sequence, interpolate, staticFile, useVideoConfig } from "remotion";
 import type { CinemaMood } from "./palettes";
-import type { AudioMixProps, SfxCue, WordToken } from "./types";
+import { normalizeMusicalKey, pitchRateForKey } from "./rhythmUtils";
+import type {
+  AudioMixProps,
+  BgmLayerEnvelope,
+  FilterSweep,
+  MusicalKeyInfo,
+  SfxCue,
+  SilenceVacuum,
+  WordToken,
+} from "./types";
 import { VAULT_APEX_MS } from "./vaultApex";
 
 type StemKey = "curiosity" | "alert" | "uplift";
+type VerticalLayerKey = "pad" | "bass" | "groove" | "spark";
 
 function moodToStem(mood: CinemaMood): StemKey {
   if (mood === "alert") return "alert";
   if (mood === "tunnel" || mood === "sunrise") return "uplift";
   return "curiosity";
+}
+
+/** Cosine/equal-power fade helper (eliminates harsh linear edges & -3 dB crossfade dips). */
+function cosineEase(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 0.5 * (1 - Math.cos(Math.PI * c));
 }
 
 function getStemWeights(
@@ -46,10 +62,54 @@ function getStemWeights(
   if (prevStem === currStem) {
     weights[currStem] = 1;
   } else {
-    weights[prevStem] = 1 - t;
-    weights[currStem] = t;
+    // Equal-power quarter-sine crossfade (zero -3 dB mid-transition energy sag!)
+    const angle = t * (Math.PI / 2);
+    weights[prevStem] = Math.cos(angle);
+    weights[currStem] = Math.sin(angle);
   }
   return weights;
+}
+
+function getVerticalLayerWeights(
+  frame: number,
+  layers: BgmLayerEnvelope[],
+  crossfadeFrames: number
+): Record<VerticalLayerKey, number> {
+  const defaults: Record<VerticalLayerKey, number> = {
+    pad: 1.0,
+    bass: 0.9,
+    groove: 0.9,
+    spark: 0.65,
+  };
+  if (layers.length === 0) return defaults;
+
+  const sorted = [...layers].sort((a, b) => a.startFrame - b.startFrame);
+  let activeIdx = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    if (frame >= sorted[i].startFrame) activeIdx = i;
+    else break;
+  }
+
+  const resolve = (env: BgmLayerEnvelope): Record<VerticalLayerKey, number> => ({
+    pad: env.pad ?? defaults.pad,
+    bass: env.bass ?? defaults.bass,
+    groove: env.groove ?? defaults.groove,
+    spark: env.spark ?? defaults.spark,
+  });
+
+  const curr = resolve(sorted[activeIdx]);
+  if (activeIdx === 0) return curr;
+
+  const prev = resolve(sorted[activeIdx - 1]);
+  const elapsed = frame - sorted[activeIdx].startFrame;
+  const s = cosineEase(elapsed / Math.max(1, crossfadeFrames));
+
+  return {
+    pad: prev.pad + (curr.pad - prev.pad) * s,
+    bass: prev.bass + (curr.bass - prev.bass) * s,
+    groove: prev.groove + (curr.groove - prev.groove) * s,
+    spark: prev.spark + (curr.spark - prev.spark) * s,
+  };
 }
 
 function speechActivityAtMs(currentMs: number, words: WordToken[]): number {
@@ -61,15 +121,94 @@ function speechActivityAtMs(currentMs: number, words: WordToken[]): number {
     if (currentMs >= aStart - 180 && currentMs <= aEnd + 320) {
       const attack = Math.max(0, Math.min(1, (currentMs - (aStart - 180)) / 180));
       const release = Math.max(0, Math.min(1, (aEnd + 320 - currentMs) / 320));
-      const s = attack * attack * (3 - 2 * attack) * (release * release * (3 - 2 * release));
+      const s = cosineEase(attack) * cosineEase(release);
       if (s > speakLevel) speakLevel = s;
     }
   }
   return speakLevel;
 }
 
+/** Evaluates declarative pre-drop silence vacuums (150–250ms anti-click breath + post-drop bloom). */
+function silenceVacuumGainAt(
+  frame: number,
+  fps: number,
+  vacuums?: SilenceVacuum[]
+): number {
+  if (!vacuums || vacuums.length === 0) return 1;
+  let gain = 1;
+  for (const vac of vacuums) {
+    const durMs = Math.max(60, Math.min(1200, vac.durationMs ?? 200));
+    const vacFrames = Math.max(3, Math.round((durMs / 1000) * fps));
+    const startFrame = vac.dropAtFrame - vacFrames;
+    const depth = Math.max(0, Math.min(1, vac.depth ?? 0.94));
+    const bloom = Math.max(1, Math.min(1.25, vac.postDropBloom ?? 1.12));
+    const bloomFrames = Math.max(6, Math.round(fps * 0.55));
+    const rampFrames = vac.curve === "hard" ? Math.max(1, Math.round(fps * 0.018)) : Math.max(2, Math.round(fps * 0.045));
+
+    if (frame >= startFrame && frame < vac.dropAtFrame) {
+      const into = Math.max(0, Math.min(1, (frame - startFrame) / rampFrames));
+      const att = vac.curve === "hard" ? cosineEase(into) : Math.pow(into, 0.72);
+      const localGain = 1 - depth * att;
+      gain = Math.min(gain, localGain);
+    } else if (frame >= vac.dropAtFrame && frame <= vac.dropAtFrame + bloomFrames) {
+      const u = (frame - vac.dropAtFrame) / bloomFrames;
+      const lift = 1 + (bloom - 1) * Math.exp(-u * 3.5);
+      gain *= lift;
+    }
+  }
+  return gain;
+}
+
+/** Evaluates continuous filter openness [0 = 440Hz muffled twin, 1 = full-range master]. */
+function filterOpennessAt(frame: number, sweeps?: FilterSweep[]): number {
+  if (!sweeps || sweeps.length === 0) return 1;
+  const sorted = [...sweeps].sort((a, b) => a.startFrame - b.startFrame);
+  let open = 1;
+  for (const sw of sorted) {
+    if (frame < sw.startFrame) {
+      if (sw === sorted[0]) open = Math.max(0, Math.min(1, sw.fromOpen));
+      break;
+    }
+    if (frame >= sw.endFrame) {
+      open = Math.max(0, Math.min(1, sw.toOpen));
+      continue;
+    }
+    const raw = (frame - sw.startFrame) / Math.max(1, sw.endFrame - sw.startFrame);
+    let eased = raw;
+    if (sw.easing === "expoIn") eased = Math.pow(raw, 2.4);
+    else if (sw.easing === "expoOut") eased = 1 - Math.pow(1 - raw, 2.4);
+    else if (sw.easing === "smoothstep" || !sw.easing) eased = cosineEase(raw);
+    open = Math.max(0, Math.min(1, sw.fromOpen + (sw.toOpen - sw.fromOpen) * eased));
+    break;
+  }
+  return open;
+}
+
+/** Infers how strongly an SFX hit should transiently duck BGM so impacts cut through cleanly. */
+function inferSfxBgmDuck(sound: string): number {
+  const s = sound.toLowerCase();
+  if (/drop-sub|sub-drop|sub-velvet|impact-cinematic|impact-punch|supernova|sub-boom|crash|shatter/.test(s)) {
+    return 0.44;
+  }
+  if (/whoosh-deep|whoosh-velvet|whoosh-whip|whoosh-silk|riser|swell/.test(s)) {
+    return 0.24;
+  }
+  if (/chime|pluck|marimba|kalimba|pop|snap-magnetic/.test(s)) {
+    return 0.14;
+  }
+  return 0.06;
+}
+
+/** Identifies tonal SFX that should auto-lock to the active musicalKey by default! */
+function isTonalSfx(sound: string): boolean {
+  return /(chime|pluck|marimba|kalimba|bell|pop-bubble|ui-confirm|shimmer-spark|dawn-shimmer)/i.test(
+    sound
+  );
+}
+
 /**
  * Resolves Odin VC SFX shorthand into a Remotion staticFile path:
+ * - "vault/mh-key-thock-1"   -> assets/sfx-vault/mh-key-thock-1.wav
  * - "vault/impact-cinematic" -> assets/sfx-vault/impact-cinematic.wav
  * - "custom/my-sound"        -> assets/sfx-custom/my-sound.wav
  * - "slots/foo/media/x.wav"  -> slots/foo/media/x.wav
@@ -95,9 +234,9 @@ export function resolveSfxSrc(sound: string): string {
 }
 
 /**
- * Pro editor multi-layer SFX presets using the curated 100% offline real-foley vault.
+ * Pro editor multi-layer SFX presets using the curated 100% offline real-foley & ASMR vault.
  * Spread directly into `sfxCues`:
- *   sfxCues={[...sfxLayer.riserIntoHit(90), ...sfxLayer.popCascade(120, 3, 6)]}
+ *   sfxCues={[...sfxLayer.riserIntoHit(90), ...sfxLayer.mh.typingBurst(120, 12)]}
  */
 export const sfxLayer = {
   /** Layered real impact + sub-bass drop for bold title cards & hero reveals (balanced below narration). */
@@ -225,6 +364,249 @@ export const sfxLayer = {
     }
     return cues;
   },
+
+  // ===========================================================================
+  // @THEMILESHOLDEN ASMR / TACTILE UI / APPLE LIQUID GLASS PRESETS (`vault/mh-*`)
+  // Automatically key-locked & spatialized with deterministic round-robin takes!
+  // ===========================================================================
+  mh: {
+    /** Round-robin buttery wood-switch / Apple keyboard typing burst (`mh-key-thock-1..3`). */
+    typingBurst(
+      startFrame: number,
+      chars: number,
+      stepFrames = 4,
+      volume = 0.34,
+      opts: { panSpread?: number } = {}
+    ): SfxCue[] {
+      const spread = opts.panSpread ?? 0.22;
+      const cues: SfxCue[] = [];
+      for (let i = 0; i < chars; i++) {
+        const take = (i % 3) + 1;
+        const rateJitter = 0.97 + (((i * 29) % 7) - 3) * 0.012;
+        const pan = chars > 1 ? -spread + (i / (chars - 1)) * (spread * 2) : 0;
+        cues.push({
+          frame: Math.max(0, startFrame + i * stepFrames),
+          sound: `vault/mh-key-thock-${take}`,
+          volume: volume * (0.86 + ((i * 17) % 5) * 0.05),
+          playbackRate: Number(rateJitter.toFixed(3)),
+          pan: Number(pan.toFixed(2)),
+          duckDuringVoice: 0.3,
+        });
+      }
+      return cues;
+    },
+
+    /** Apple Watch Digital Crown radial haptic detent ticks (`mh-tick-crown-1..3`). */
+    crownTicks(
+      startFrame: number,
+      count: number,
+      stepFrames = 3,
+      volume = 0.32
+    ): SfxCue[] {
+      const cues: SfxCue[] = [];
+      for (let i = 0; i < count; i++) {
+        const take = (i % 3) + 1;
+        const angle = (i / Math.max(1, count - 1)) * Math.PI * 2;
+        cues.push({
+          frame: Math.max(0, startFrame + i * stepFrames),
+          sound: `vault/mh-tick-crown-${take}`,
+          volume: volume * (0.88 + 0.14 * (i / Math.max(1, count))),
+          playbackRate: Number((0.96 + (i / Math.max(1, count)) * 0.12).toFixed(3)),
+          pan: Number((Math.sin(angle) * 0.42).toFixed(2)),
+        });
+      }
+      return cues;
+    },
+
+    /** Musical key-locked bubbly glass/pill pop cascade (`mh-pop-bubble-1..3`). */
+    bubbleCascade(
+      startFrame: number,
+      count: number,
+      stepFrames = 7,
+      volume = 0.36,
+      opts: { panFrom?: number; panTo?: number } = {}
+    ): SfxCue[] {
+      const p0 = opts.panFrom ?? -0.45;
+      const p1 = opts.panTo ?? 0.45;
+      const cues: SfxCue[] = [];
+      for (let i = 0; i < count; i++) {
+        const take = (i % 3) + 1;
+        const u = count > 1 ? i / (count - 1) : 0.5;
+        cues.push({
+          frame: Math.max(0, startFrame + i * stepFrames),
+          sound: `vault/mh-pop-bubble-${take}`,
+          volume,
+          keyLock: true,
+          scaleDegree: i % 8,
+          pan: Number((p0 + (p1 - p0) * u).toFixed(2)),
+        });
+      }
+      return cues;
+    },
+
+    /** Crisp Liquid Glass tap (`mh-click-glass-1..3`) or warm wooden tap (`mh-click-wood-1..3`). */
+    uiTap(
+      frame: number,
+      material: "glass" | "wood" = "glass",
+      take: 1 | 2 | 3 = 1,
+      volume = 0.36,
+      pan = 0
+    ): SfxCue[] {
+      return [
+        {
+          frame: Math.max(0, frame),
+          sound: `vault/mh-click-${material}-${take}`,
+          volume,
+          pan,
+        },
+      ];
+    },
+
+    /** Magnetic icon snap + velvety sub cushion landing dead-on `hitFrame` (frame-0 safe!). */
+    magneticAssemble(hitFrame: number, volume = 0.4, panFrom = -0.35, panTo = 0): SfxCue[] {
+      return [
+        {
+          hitAtFrame: Math.max(0, hitFrame),
+          sound: "vault/mh-whoosh-silk",
+          volume: volume * 0.78,
+          pan: panFrom,
+          panEnd: panTo,
+          duckBgm: 0.26,
+        },
+        {
+          hitAtFrame: Math.max(0, hitFrame),
+          sound: "vault/mh-snap-magnetic",
+          volume,
+          pan: panTo,
+        },
+        {
+          frame: Math.max(0, hitFrame),
+          sound: "vault/mh-sub-velvet",
+          volume: volume * 0.72,
+          duckBgm: 0.38,
+        },
+      ];
+    },
+
+    /** Smooth Apple Liquid Glass toggle switch (`mh-toggle-on` / `mh-toggle-off`) + optional harmonic confirm. */
+    glassToggle(frame: number, on: boolean, volume = 0.36, pan = 0): SfxCue[] {
+      return [
+        {
+          frame: Math.max(0, frame),
+          sound: on ? "vault/mh-toggle-on" : "vault/mh-toggle-off",
+          volume,
+          pan,
+        },
+        ...(on
+          ? [
+              {
+                frame: Math.max(0, frame + 2),
+                sound: "vault/mh-chime-confirm",
+                volume: volume * 0.55,
+                keyLock: true,
+                scaleDegree: 4, // Musical 5th lift!
+                pan,
+              },
+            ]
+          : []),
+      ];
+    },
+
+    /** Directional silk/air camera sweep landing cleanly on `hitFrame`. */
+    silkSweep(
+      hitFrame: number,
+      weight: "fast" | "silk" | "deep" = "silk",
+      volume = 0.34,
+      panFrom = -0.55,
+      panTo = 0.55
+    ): SfxCue[] {
+      const sound =
+        weight === "fast"
+          ? "vault/mh-whoosh-air-fast"
+          : weight === "deep"
+            ? "vault/mh-whoosh-velvet-deep"
+            : "vault/mh-whoosh-silk";
+      return [
+        {
+          hitAtFrame: Math.max(0, hitFrame),
+          sound,
+          volume,
+          pan: panFrom,
+          panEnd: panTo,
+          duckBgm: weight === "deep" ? 0.32 : 0.18,
+        },
+      ];
+    },
+
+    /** Breath swell leading into a deep velvet drop + crystalline AirDrop/confirm milestone chime. */
+    breathDrop(hitFrame: number, volume = 0.42, chime: "airdrop" | "confirm" | "none" = "airdrop"): SfxCue[] {
+      const cues: SfxCue[] = [
+        {
+          hitAtFrame: Math.max(0, hitFrame),
+          sound: "vault/mh-swell-breath",
+          volume: volume * 0.74,
+          fadeInFrames: 4,
+          duckBgm: 0.25,
+        },
+        {
+          frame: Math.max(0, hitFrame),
+          sound: "vault/mh-sub-drop",
+          volume: volume * 0.88,
+          duckBgm: 0.46,
+        },
+      ];
+      if (chime !== "none") {
+        cues.push({
+          frame: Math.max(0, hitFrame),
+          sound: chime === "airdrop" ? "vault/mh-chime-airdrop" : "vault/mh-chime-confirm",
+          volume: volume * 0.72,
+          keyLock: true,
+          scaleDegree: 0,
+        });
+      }
+      return cues;
+    },
+
+    /** Key-locked melodic marimba/kalimba bounce motif (great for elastic bezier orbs & emoji celebrations!). */
+    melodicPluck(
+      frame: number,
+      scaleDegree = 0,
+      instrument: "marimba" | "kalimba" = "marimba",
+      volume = 0.34,
+      pan = 0
+    ): SfxCue[] {
+      return [
+        {
+          frame: Math.max(0, frame),
+          sound: instrument === "kalimba" ? "vault/mh-pluck-kalimba" : "vault/mh-pluck-marimba",
+          volume,
+          keyLock: true,
+          scaleDegree,
+          pan,
+        },
+      ];
+    },
+
+    /** Editorial warm-paper card glide + subtle pencil sketch texture + crystalline spark. */
+    paperSketch(frame: number, withSpark = false, volume = 0.32): SfxCue[] {
+      return [
+        { frame: Math.max(0, frame), sound: "vault/mh-paper-glide", volume, pan: -0.25, panEnd: 0.25 },
+        { frame: Math.max(0, frame + 3), sound: "vault/mh-pencil-stroke", volume: volume * 0.72, pan: 0.1 },
+        ...(withSpark
+          ? [
+              {
+                frame: Math.max(0, frame + 8),
+                sound: "vault/mh-shimmer-spark",
+                volume: volume * 0.65,
+                keyLock: true,
+                scaleDegree: 7,
+                pan: 0.3,
+              },
+            ]
+          : []),
+      ];
+    },
+  },
 };
 
 export const AudioMix = ({
@@ -234,60 +616,159 @@ export const AudioMix = ({
   bgm = true,
   bgmVolume = 0.14,
   bgmDuckAmount = 0.56,
+  sfxBgmDuckAmount = 0.34,
   narrationVolume = 1.0,
   moodSegments,
+  bgmMeta,
+  musicalKey,
+  keyLockEnabled = true,
+  bgmStemsDir,
+  bgmMuffledSrc,
+  bgmLayers,
+  silenceVacuums,
+  filterSweeps,
+  seamlessLoop = false,
 }: AudioMixProps) => {
   const { fps, durationInFrames } = useVideoConfig();
   const resolvedNarrationSrc =
     narrationSrc ?? `${(timing.assetPrefix ?? "active").replace(/^\/+|\/+$/g, "")}/narration.mp3`;
   const defaultSfxFrames = Math.max(105, Math.round(fps * 3.5));
-  const fadeInFrames = Math.round(fps * 0.8);
-  const fadeOutFrames = Math.round(fps * 1.2);
+  const fadeInFrames = seamlessLoop ? Math.max(4, Math.round(fps * 0.14)) : Math.round(fps * 0.8);
+  const fadeOutFrames = seamlessLoop ? Math.max(4, Math.round(fps * 0.16)) : Math.round(fps * 1.2);
   const crossfadeFrames = Math.round(fps * 0.8);
 
   const hasNarration = timing.provider !== "silent" && narrationSrc !== "";
   const clampedDuck = Math.max(0, Math.min(0.85, bgmDuckAmount));
+  const clampedSfxDuck = Math.max(0, Math.min(0.75, sfxBgmDuckAmount));
+
+  // Resolve active musical key for default key-locking on tonal SFX
+  const activeKey: MusicalKeyInfo | null = keyLockEnabled
+    ? normalizeMusicalKey(musicalKey ?? bgmMeta?.musicalKey ?? null)
+    : null;
+
+  // Pre-resolve every SFX cue's exact timing, trimBefore (fixing frame-0 clamping!), pitch rate, and apex timestamp
+  const resolvedCues = sfxCues.map((cue, idx) => {
+    // Musical key-locking ON BY DEFAULT for tonal chimes/plucks/pops when activeKey is known
+    const shouldKeyLock =
+      activeKey !== null &&
+      cue.keyLock !== false &&
+      (cue.keyLock === true || (cue.playbackRate === undefined && isTonalSfx(cue.sound)));
+
+    const keyRate = shouldKeyLock
+      ? pitchRateForKey(activeKey, cue.scaleDegree ?? 0, cue.baseNoteMidi ?? 72)
+      : 1.0;
+
+    const rate = Math.max(0.4, Math.min(2.5, (cue.playbackRate ?? 1.0) * keyRate));
+
+    const rawApexMs = cue.apexMs ?? VAULT_APEX_MS[cue.sound] ?? 0;
+    const scaledApexMs = rawApexMs / Math.max(0.25, rate);
+
+    let startFrame: number;
+    let extraTrimBeforeFrames = 0;
+    let apexGlobalMs: number;
+
+    if (typeof cue.hitAtFrame === "number") {
+      const targetFrame = Math.max(0, Math.round(cue.hitAtFrame));
+      const idealStart = Math.round(targetFrame - (scaledApexMs / 1000) * fps);
+      if (idealStart < 0) {
+        // Frame-0 hitAtFrame fix: trim missed pre-roll off the front via `trimBefore` so apex lands on frame 0!
+        startFrame = 0;
+        extraTrimBeforeFrames = Math.max(0, Math.round(-idealStart * rate));
+      } else {
+        startFrame = idealStart;
+      }
+      apexGlobalMs = (targetFrame / fps) * 1000;
+    } else {
+      startFrame = Math.max(0, Math.round(cue.frame ?? 0));
+      apexGlobalMs = (startFrame / fps) * 1000 + scaledApexMs;
+    }
+
+    const baseTrimBefore = cue.startFromSec ? Math.max(0, Math.round(cue.startFromSec * fps)) : 0;
+    const totalTrimBefore = baseTrimBefore + extraTrimBeforeFrames;
+
+    return {
+      cue,
+      idx,
+      rate,
+      startFrame,
+      trimBefore: totalTrimBefore > 0 ? totalTrimBefore : undefined,
+      apexGlobalMs,
+      duckWeight: Math.max(0, Math.min(0.75, cue.duckBgm ?? inferSfxBgmDuck(cue.sound))),
+    };
+  });
+
+  // Fast-attack (25ms lookahead) / musical-release (185ms) transient BGM ducking around heavy SFX hits
+  const sfxDuckAtMs = (currentMs: number): number => {
+    if (clampedSfxDuck <= 0 || resolvedCues.length === 0) return 0;
+    let maxDuck = 0;
+    for (const rc of resolvedCues) {
+      if (rc.duckWeight <= 0.02) continue;
+      const dt = currentMs - rc.apexGlobalMs;
+      if (dt < -28 || dt > 260) continue;
+      let env = 0;
+      if (dt < 0) {
+        env = cosineEase((dt + 28) / 28);
+      } else {
+        env = Math.exp(-dt / 95);
+      }
+      const d = rc.duckWeight * env;
+      if (d > maxDuck) maxDuck = d;
+    }
+    return Math.min(clampedSfxDuck, maxDuck);
+  };
 
   const envelopeAt = (frame: number) => {
-    const fadeIn = interpolate(frame, [0, fadeInFrames], [0, 1], {
+    const fadeInRaw = interpolate(frame, [0, fadeInFrames], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
-    const fadeOut = interpolate(
+    const fadeOutRaw = interpolate(
       frame,
       [Math.max(0, durationInFrames - fadeOutFrames), durationInFrames],
       [1, 0],
       { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
     );
+    // Cosine/equal-power edge fades (butter-smooth, zero linear corner!)
+    const fadeIn = cosineEase(fadeInRaw);
+    const fadeOut = cosineEase(fadeOutRaw);
+
     const currentMs = (frame / fps) * 1000;
     const speakLevel = hasNarration ? speechActivityAtMs(currentMs, timing.words) : 0;
-    const ducked = bgmVolume * (1 - clampedDuck * speakLevel);
-    return ducked * fadeIn * fadeOut;
+    const voiceDuck = clampedDuck * speakLevel;
+    const sfxDuck = sfxDuckAtMs(currentMs);
+    const combinedDuck = 1 - (1 - voiceDuck) * (1 - sfxDuck);
+    const vacuumMult = silenceVacuumGainAt(frame, fps, silenceVacuums);
+
+    return Math.max(0, bgmVolume * (1 - combinedDuck) * vacuumMult * fadeIn * fadeOut);
   };
 
-  const useMultiStem = bgm === true && Array.isArray(moodSegments) && moodSegments.length > 0;
+  const hasFilterSweeps = Array.isArray(filterSweeps) && filterSweeps.length > 0;
+  const cleanStemsDir = bgmStemsDir ? bgmStemsDir.replace(/^\/+|\/+$/g, "") : "";
+  const useVerticalStems = Boolean(bgm && cleanStemsDir);
+  const useLegacyMultiStem =
+    !useVerticalStems && bgm === true && Array.isArray(moodSegments) && moodSegments.length > 0;
+
+  const resolvedMuffledSrc =
+    bgmMuffledSrc && bgmMuffledSrc.trim().length > 0
+      ? staticFile(bgmMuffledSrc.trim().replace(/^\/+/, ""))
+      : cleanStemsDir
+        ? staticFile(`${cleanStemsDir}/muffled.wav`)
+        : typeof bgm === "string" && bgm.trim().length > 0
+          ? staticFile(
+              bgm.trim().replace(/\/[^/]+$/, "/bgm/muffled.wav").replace(/^bgm\.wav$/i, `${(timing.assetPrefix ?? "active").replace(/^\/+|\/+$/g, "")}/bgm/muffled.wav`)
+            )
+          : undefined;
 
   return (
     <>
       {hasNarration ? <Audio src={staticFile(resolvedNarrationSrc)} volume={narrationVolume} /> : null}
 
-      {sfxCues.map((cue, idx) => {
-        const rate = cue.playbackRate ?? 1;
-        let startFrame: number;
-        if (typeof cue.hitAtFrame === "number") {
-          const apexMs = (cue.apexMs ?? VAULT_APEX_MS[cue.sound] ?? 0) / Math.max(0.25, rate);
-          startFrame = Math.max(0, Math.round(cue.hitAtFrame - (apexMs / 1000) * fps));
-        } else {
-          startFrame = Math.max(0, Math.round(cue.frame ?? 0));
-        }
+      {resolvedCues.map(({ cue, idx, rate, startFrame, trimBefore }) => {
         const clipFrames = Math.max(2, Math.round(cue.durationInFrames ?? defaultSfxFrames));
-        const baseVol = Math.max(0, Math.min(0.85, cue.volume ?? 0.26));
+        const baseVol = Math.max(0, Math.min(0.9, cue.volume ?? 0.28));
         const fadeIn = Math.max(0, Math.round(cue.fadeInFrames ?? 0));
         const fadeOut = Math.max(0, Math.round(cue.fadeOutFrames ?? 0));
-        // Automatic gentle voice-protection ducking (-2.6 dB) whenever narration is speaking
-        // unless caller explicitly sets duckDuringVoice: 0 for a deliberate non-spoken accent.
         const voiceDuck = Math.max(0, Math.min(0.8, cue.duckDuringVoice ?? 0.26));
-        const startFrom = cue.startFromSec ? Math.max(0, Math.round(cue.startFromSec * fps)) : undefined;
 
         const needsDynamicVolume = fadeIn > 0 || fadeOut > 0 || (voiceDuck > 0 && hasNarration);
 
@@ -300,16 +781,17 @@ export const AudioMix = ({
             <Audio
               src={resolveSfxSrc(cue.sound)}
               playbackRate={rate}
-              startFrom={startFrom}
+              preservePitch={false}
+              trimBefore={trimBefore}
               volume={
                 needsDynamicVolume
                   ? (localFrame) => {
                       let gain = 1;
                       if (fadeIn > 0 && localFrame < fadeIn) {
-                        gain *= Math.max(0, localFrame / fadeIn);
+                        gain *= cosineEase(localFrame / fadeIn);
                       }
                       if (fadeOut > 0 && localFrame > clipFrames - fadeOut) {
-                        gain *= Math.max(0, (clipFrames - localFrame) / fadeOut);
+                        gain *= cosineEase((clipFrames - localFrame) / fadeOut);
                       }
                       if (voiceDuck > 0 && hasNarration) {
                         const globalMs = ((startFrame + localFrame) / fps) * 1000;
@@ -325,7 +807,37 @@ export const AudioMix = ({
         );
       })}
 
-      {bgm && useMultiStem ? (
+      {/* 1. Vertical 4-Layer Adaptive Multi-Stem Pure-Code BGM (pad, bass, groove, spark + optional muffled sweep!) */}
+      {useVerticalStems ? (
+        <>
+          {(["pad", "bass", "groove", "spark"] as const).map((layer) => (
+            <Audio
+              key={`vstem-${layer}`}
+              loop
+              src={staticFile(`${cleanStemsDir}/${layer}.wav`)}
+              volume={(frame) => {
+                const lw = getVerticalLayerWeights(frame, bgmLayers ?? [], crossfadeFrames);
+                const open = hasFilterSweeps ? filterOpennessAt(frame, filterSweeps) : 1;
+                const dryMix = hasFilterSweeps ? Math.sin(open * (Math.PI / 2)) : 1;
+                return envelopeAt(frame) * lw[layer] * dryMix;
+              }}
+            />
+          ))}
+          {hasFilterSweeps && resolvedMuffledSrc ? (
+            <Audio
+              key="vstem-muffled"
+              loop
+              src={resolvedMuffledSrc}
+              volume={(frame) => {
+                const open = filterOpennessAt(frame, filterSweeps);
+                const wetMix = Math.cos(open * (Math.PI / 2));
+                return envelopeAt(frame) * wetMix;
+              }}
+            />
+          ) : null}
+        </>
+      ) : bgm && useLegacyMultiStem ? (
+        /* 2. Legacy 3-Mood Crossfade Stems (Upgraded to Equal-Power!) */
         <>
           {(["curiosity", "alert", "uplift"] as const).map((stem) => (
             <Audio
@@ -340,15 +852,33 @@ export const AudioMix = ({
           ))}
         </>
       ) : bgm ? (
-        <Audio
-          loop
-          src={
-            typeof bgm === "string" && bgm.trim().length > 0
-              ? staticFile(bgm)
-              : staticFile("assets/bgm/stem-curiosity.wav")
-          }
-          volume={(frame) => envelopeAt(frame)}
-        />
+        /* 3. Single Master Track (bgm.wav / bgm.mp3) + Optional Equal-Power Muffled LP Filter Sweep Twin */
+        <>
+          <Audio
+            loop
+            src={
+              typeof bgm === "string" && bgm.trim().length > 0
+                ? staticFile(bgm.trim().replace(/^\/+/, ""))
+                : staticFile("assets/bgm/stem-curiosity.wav")
+            }
+            volume={(frame) => {
+              const open = hasFilterSweeps ? filterOpennessAt(frame, filterSweeps) : 1;
+              const dryMix = hasFilterSweeps ? Math.sin(open * (Math.PI / 2)) : 1;
+              return envelopeAt(frame) * dryMix;
+            }}
+          />
+          {hasFilterSweeps && resolvedMuffledSrc ? (
+            <Audio
+              loop
+              src={resolvedMuffledSrc}
+              volume={(frame) => {
+                const open = filterOpennessAt(frame, filterSweeps);
+                const wetMix = Math.cos(open * (Math.PI / 2));
+                return envelopeAt(frame) * wetMix;
+              }}
+            />
+          ) : null}
+        </>
       ) : null}
     </>
   );

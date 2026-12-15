@@ -146,7 +146,10 @@ export function syncActiveProject(
   const videoSrc = path.join(projectDir, "Video.tsx");
   const timingSrc = path.join(projectDir, "timing.json");
   const narrationSrc = path.join(projectDir, "narration.mp3");
-  const bgmSrc = path.join(projectDir, "bgm.mp3");
+  const bgmMp3Src = path.join(projectDir, "bgm.mp3");
+  const bgmWavSrc = path.join(projectDir, "bgm.wav");
+  const bgmMetaSrc = path.join(projectDir, "bgm-meta.json");
+  const bgmDirSrc = path.join(projectDir, "bgm");
   const mediaSrc = path.join(projectDir, "media");
 
   if (!fs.existsSync(videoSrc)) {
@@ -247,12 +250,32 @@ registerRoot(RemotionRoot);
     fs.unlinkSync(destNarration);
   }
 
-  const destBgm = path.join(slotPublicDir, "bgm.mp3");
-  if (fs.existsSync(bgmSrc)) {
-    fs.copyFileSync(bgmSrc, destBgm);
-  } else if (fs.existsSync(destBgm)) {
-    fs.unlinkSync(destBgm);
+  const destBgmMp3 = path.join(slotPublicDir, "bgm.mp3");
+  if (fs.existsSync(bgmMp3Src)) {
+    fs.copyFileSync(bgmMp3Src, destBgmMp3);
+  } else if (fs.existsSync(destBgmMp3)) {
+    fs.unlinkSync(destBgmMp3);
   }
+
+  const destBgmWav = path.join(slotPublicDir, "bgm.wav");
+  if (fs.existsSync(bgmWavSrc)) {
+    fs.copyFileSync(bgmWavSrc, destBgmWav);
+  } else if (fs.existsSync(destBgmWav)) {
+    fs.unlinkSync(destBgmWav);
+  }
+
+  const destBgmMeta = path.join(slotPublicDir, "bgm-meta.json");
+  const destBgmMetaSrc = path.join(slotSrcDir, "bgm-meta.json");
+  if (fs.existsSync(bgmMetaSrc)) {
+    fs.copyFileSync(bgmMetaSrc, destBgmMeta);
+    fs.copyFileSync(bgmMetaSrc, destBgmMetaSrc);
+  } else {
+    if (fs.existsSync(destBgmMeta)) fs.unlinkSync(destBgmMeta);
+    if (fs.existsSync(destBgmMetaSrc)) fs.unlinkSync(destBgmMetaSrc);
+  }
+
+  // Copy vertical multi-stem bgm/ directory (pad.wav, bass.wav, groove.wav, spark.wav, muffled.wav, bgm-meta.json)
+  copyDirClean(bgmDirSrc, path.join(slotPublicDir, "bgm"));
 
   copyDirClean(mediaSrc, path.join(slotPublicDir, "media"));
 

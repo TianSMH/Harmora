@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { getStringFlag, hasFlag, parseArgs } from "./shared";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 interface VideoSpecs {
   width: number;
@@ -56,6 +61,8 @@ interface OnsetEvent {
 
 interface BeatEvent {
   index: number;
+  bar?: number;
+  beatInBar?: number;
   timeSec: number;
   frame: number;
   strength: number;
@@ -66,6 +73,46 @@ interface DownbeatEvent {
   bar: number;
   timeSec: number;
   frame: number;
+  energy?: number;
+}
+
+interface PhraseEvent {
+  index: number;
+  label: string;
+  startBar: number;
+  endBar: number;
+  startSec: number;
+  endSec: number;
+  startFrame: number;
+  endFrame: number;
+  energy: number;
+}
+
+interface MusicalKeyTelemetry {
+  root: string;
+  rootSemitone: number;
+  rootMidi?: number;
+  mode: "major" | "minor" | "dorian";
+  label?: string;
+  confidence?: number;
+  scaleIntervals?: number[];
+  scaleSemitones?: number[];
+  scaleNames?: string[];
+}
+
+interface BeatAnalysisResult {
+  version: number;
+  bpm: number | null;
+  bpmConfidence?: number;
+  beatIntervalSec: number | null;
+  barSec?: number | null;
+  musicalKey?: MusicalKeyTelemetry | null;
+  scale?: string[];
+  beats: BeatEvent[];
+  downbeats: DownbeatEvent[];
+  phrases: PhraseEvent[];
+  drops: Array<{ bar: number; timeSec: number; frame: number; deltaEnergy: number }>;
+  onsets: OnsetEvent[];
 }
 
 function printUsage(): void {
@@ -477,17 +524,83 @@ function detectAudioVolumeAndSilences(
   };
 }
 
+function resolveVoicePythonOrNull(): string | null {
+  const envDir =
+    process.env.ODIN_VC_VOICE_ENV && process.env.ODIN_VC_VOICE_ENV.trim().length > 0
+      ? path.resolve(process.env.ODIN_VC_VOICE_ENV)
+      : path.join(os.homedir(), ".cache", "odin-vc", "voice-env");
+  const py =
+    process.platform === "win32"
+      ? path.join(envDir, "Scripts", "python.exe")
+      : path.join(envDir, "bin", "python");
+  return fs.existsSync(py) ? py : null;
+}
+
+function tryLibrosaBeatAnalysis(mediaPath: string, fps: number): BeatAnalysisResult | null {
+  const py = resolveVoicePythonOrNull();
+  if (!py) return null;
+  const candidates = [
+    path.join(__dirname, "beat-analyzer.py"),
+    process.env.ODIN_VC_SKILL_DIR
+      ? path.join(process.env.ODIN_VC_SKILL_DIR, "scripts", "beat-analyzer.py")
+      : "",
+  ].filter(Boolean);
+  const script = candidates.find((p) => fs.existsSync(p));
+  if (!script) return null;
+
+  const res = spawnSync(py, [script, "--input", mediaPath, "--fps", String(fps)], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (res.status !== 0 || !res.stdout) return null;
+  try {
+    const parsed = JSON.parse(res.stdout) as Partial<BeatAnalysisResult>;
+    if (typeof parsed.bpm === "number" || Array.isArray(parsed.beats)) {
+      return {
+        version: 2,
+        bpm: parsed.bpm ?? null,
+        bpmConfidence: parsed.bpmConfidence,
+        beatIntervalSec: parsed.beatIntervalSec ?? null,
+        barSec: parsed.barSec ?? (parsed.beatIntervalSec ? Number((parsed.beatIntervalSec * 4).toFixed(4)) : null),
+        musicalKey: parsed.musicalKey ?? null,
+        scale: parsed.scale ?? parsed.musicalKey?.scaleNames,
+        beats: parsed.beats ?? [],
+        downbeats: parsed.downbeats ?? [],
+        phrases: parsed.phrases ?? [],
+        drops: parsed.drops ?? [],
+        onsets: parsed.onsets ?? [],
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function analyzeAudioBeats(
   mediaPath: string,
   fps: number,
   durationSec: number
-): {
-  bpm: number | null;
-  beatIntervalSec: number | null;
-  beats: BeatEvent[];
-  downbeats: DownbeatEvent[];
-  onsets: OnsetEvent[];
-} {
+): BeatAnalysisResult {
+  // Primary: Studio MIR librosa analyzer (HPSS + parabolic BPM + downbeats + phrases + Krumhansl key)
+  const mir = tryLibrosaBeatAnalysis(mediaPath, fps);
+  if (mir && mir.bpm !== null && mir.beats.length > 0) {
+    return mir;
+  }
+
+  // Safe zero-dependency FFmpeg/JS fallback
+  const empty: BeatAnalysisResult = {
+    version: 2,
+    bpm: null,
+    beatIntervalSec: null,
+    barSec: null,
+    musicalKey: null,
+    beats: [],
+    downbeats: [],
+    phrases: [],
+    drops: [],
+    onsets: [],
+  };
   const sampleRate = 22050;
   // Cap beat decode at 10 minutes to keep RAM bounded
   const maxDecodeSec = Math.min(Math.max(durationSec, 1), 600);
@@ -513,7 +626,7 @@ function analyzeAudioBeats(
   );
 
   if (res.status !== 0 || !res.stdout || res.stdout.byteLength < sampleRate * 2) {
-    return { bpm: null, beatIntervalSec: null, beats: [], downbeats: [], onsets: [] };
+    return empty;
   }
 
   const rawBuf = res.stdout;
@@ -534,7 +647,7 @@ function analyzeAudioBeats(
   const hopSec = hop / sampleRate;
   const numFrames = Math.max(0, Math.floor((sampleCount - win) / hop));
   if (numFrames < 40) {
-    return { bpm: null, beatIntervalSec: null, beats: [], downbeats: [], onsets: [] };
+    return empty;
   }
 
   const lowSamples = new Float32Array(sampleCount);
@@ -571,7 +684,7 @@ function analyzeAudioBeats(
   }
 
   if (maxNov < 1e-4) {
-    return { bpm: null, beatIntervalSec: null, beats: [], downbeats: [], onsets: [] };
+    return empty;
   }
 
   // Adaptive peak picking over ±250ms local window
@@ -651,7 +764,7 @@ function analyzeAudioBeats(
   }
 
   if (bestLag <= 0 || bestScore <= 0) {
-    return { bpm: null, beatIntervalSec: null, beats: [], downbeats: [], onsets };
+    return { ...empty, onsets };
   }
 
   const beatIntervalSec = Number((bestLag * hopSec).toFixed(4));
@@ -738,7 +851,18 @@ function analyzeAudioBeats(
     }
   }
 
-  return { bpm, beatIntervalSec, beats, downbeats, onsets };
+  return {
+    version: 2,
+    bpm,
+    beatIntervalSec,
+    barSec: Number((beatIntervalSec * 4).toFixed(4)),
+    musicalKey: null,
+    beats,
+    downbeats,
+    phrases: [],
+    drops: [],
+    onsets,
+  };
 }
 
 function median(values: number[]): number {
@@ -846,9 +970,20 @@ async function main() {
     probed.audio.maxVolumeDb = volResult.maxVolumeDb;
   }
 
-  const beatResult = probed.audio
+  const beatResult: BeatAnalysisResult = probed.audio
     ? analyzeAudioBeats(watchRefPath!, targetFps, probed.durationSec)
-    : { bpm: null, beatIntervalSec: null, beats: [], downbeats: [], onsets: [] };
+    : {
+        version: 2,
+        bpm: null,
+        beatIntervalSec: null,
+        barSec: null,
+        musicalKey: null,
+        beats: [],
+        downbeats: [],
+        phrases: [],
+        drops: [],
+        onsets: [],
+      };
 
   const shotDurations = cutResult.shots.map((s) => s.durationSec);
   const avgShotSec =
@@ -886,25 +1021,37 @@ async function main() {
       fastestShotSec,
       bpm: beatResult.bpm,
       beatIntervalSec: beatResult.beatIntervalSec,
+      barSec: beatResult.barSec ?? null,
+      musicalKey: beatResult.musicalKey?.label ?? null,
       onsetCount: beatResult.onsets.length,
       silenceCount: volResult.silences.length,
     },
+    musicalKey: beatResult.musicalKey ?? null,
     cuts: cutResult.cuts,
     shots: cutResult.shots,
     silences: volResult.silences,
     beats: beatResult.beats,
     downbeats: beatResult.downbeats,
+    phrases: beatResult.phrases,
+    drops: beatResult.drops,
   };
 
   const beatMap = {
+    version: 2,
     slug,
     source: watchRefPath ? path.basename(watchRefPath) : path.basename(sourcePath),
     fps: targetFps,
     durationSec: probed.durationSec,
     bpm: beatResult.bpm,
+    bpmConfidence: beatResult.bpmConfidence ?? null,
     beatIntervalSec: beatResult.beatIntervalSec,
+    barSec: beatResult.barSec ?? null,
+    musicalKey: beatResult.musicalKey ?? null,
+    scale: beatResult.scale ?? beatResult.musicalKey?.scaleNames ?? null,
     beats: beatResult.beats,
     downbeats: beatResult.downbeats,
+    phrases: beatResult.phrases,
+    drops: beatResult.drops,
     onsets: beatResult.onsets,
     cuts: cutResult.cuts.map((c) => ({ timeSec: c.timeSec, frame: c.frame })),
     silences: volResult.silences,
@@ -940,7 +1087,7 @@ async function main() {
   }
 
   lines.push(
-    `Rhythm:     BPM ~${beatResult.bpm ?? "n/a"} · ${beatResult.beats.length} beats · ${beatResult.downbeats.length} downbeats · ${cutResult.cuts.length} detected cuts (avg shot ${avgShotSec ?? "n/a"}s, median ${medianShotSec ?? "n/a"}s, fastest ${fastestShotSec ?? "n/a"}s)`
+    `Rhythm:     BPM ~${beatResult.bpm ?? "n/a"}${beatResult.musicalKey?.label ? ` · Key ${beatResult.musicalKey.label}` : ""} · ${beatResult.beats.length} beats · ${beatResult.downbeats.length} downbeats · ${beatResult.phrases.length} phrases · ${cutResult.cuts.length} detected cuts (avg shot ${avgShotSec ?? "n/a"}s, median ${medianShotSec ?? "n/a"}s, fastest ${fastestShotSec ?? "n/a"}s)`
   );
 
   if (cutResult.shots.length > 0) {

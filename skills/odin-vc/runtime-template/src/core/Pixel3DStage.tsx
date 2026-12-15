@@ -727,7 +727,7 @@ export const Pixel3DStage = ({
 
       {children}
 
-      {bgm ? (
+      {bgm || (sfxCues && sfxCues.length > 0) ? (
         <AudioMix
           timing={timing}
           narrationSrc=""
