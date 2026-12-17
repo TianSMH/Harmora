@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="HARMORA Folded Astral Star Emblem">
+  <title>HARMORA Emblem</title>
+  <defs>
+    <clipPath id="front-ring-clip">
+      <rect x="0" y="112" width="256" height="144" />
+    </clipPath>
+    <clipPath id="back-ring-clip">
+      <rect x="0" y="0" width="256" height="140" />
+    </clipPath>
+  </defs>
+
+  <!-- Back half of tilted orbital ring -->
+  <g clip-path="url(#back-ring-clip)">
+    <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+      fill="none" stroke="#8677B5" stroke-width="11" stroke-linecap="round" />
+    <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+      fill="none" stroke="#F4EFE6" stroke-width="5" stroke-linecap="round" opacity="0.85" />
+  </g>
+
+  <!-- Folded Astral 4-Point Star (Faceted Ribbons) -->
+  <!-- Top spike -->
+  <polygon points="128,22 149,107 128,96" fill="#6B5B97" />
+  <polygon points="128,22 128,96 107,107" fill="#8677B5" />
+  <polygon points="128,22 135,62 128,54 121,62" fill="#F4EFE6" opacity="0.92" />
+
+  <!-- Right spike -->
+  <polygon points="234,128 149,149 160,128" fill="#362759" />
+  <polygon points="234,128 160,128 149,107" fill="#6B5B97" />
+  <polygon points="234,128 194,135 202,128 194,121" fill="#F4EFE6" opacity="0.9" />
+
+  <!-- Bottom spike -->
+  <polygon points="128,234 107,149 128,160" fill="#362759" />
+  <polygon points="128,234 128,160 149,149" fill="#6B5B97" />
+  <polygon points="128,234 121,194 128,202 135,194" fill="#F4EFE6" opacity="0.9" />
+
+  <!-- Left spike -->
+  <polygon points="22,128 107,107 96,128" fill="#8677B5" />
+  <polygon points="22,128 96,128 107,149" fill="#6B5B97" />
+  <polygon points="22,128 62,121 54,128 62,135" fill="#F4EFE6" opacity="0.92" />
+
+  <!-- Inner folded bevel ribbons framing the dark astral core -->
+  <polygon points="128,84 146,110 128,104 110,110" fill="#F4EFE6" opacity="0.88" />
+  <polygon points="172,128 146,146 152,128 146,110" fill="#8677B5" />
+  <polygon points="128,172 110,146 128,152 146,146" fill="#362759" />
+  <polygon points="84,128 110,110 104,128 110,146" fill="#F4EFE6" opacity="0.88" />
+
+  <!-- Deep midnight center void -->
+  <polygon points="128,104 152,128 128,152 104,128" fill="#09122D" />
+
+  <!-- Front half of tilted orbital ring crossing over the star -->
+  <g clip-path="url(#front-ring-clip)">
+    <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+      fill="none" stroke="#09122D" stroke-width="19" />
+    <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+      fill="none" stroke="#8677B5" stroke-width="11" stroke-linecap="round" />
+    <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+      fill="none" stroke="#F4EFE6" stroke-width="5.5" stroke-linecap="round" />
+  </g>
+</svg>
