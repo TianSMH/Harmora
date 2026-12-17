@@ -25,7 +25,7 @@ import {
   type CinemaMood,
   type SfxCue,
   type TimingData,
-} from "@odin/core";
+} from "@harmora/core";
 
 const BRIDGE_30 = 18;
 

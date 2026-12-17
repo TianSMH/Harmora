@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="HARMORA — Agentic Video Production System">
+  <title>HARMORA — Agentic Video Production System</title>
+  <defs>
+    <clipPath id="banner-front-ring">
+      <rect x="0" y="112" width="256" height="144" />
+    </clipPath>
+    <clipPath id="banner-back-ring">
+      <rect x="0" y="0" width="256" height="140" />
+    </clipPath>
+  </defs>
+
+  <!-- Obsidian Midnight canvas -->
+  <rect width="1200" height="320" rx="16" fill="#09122D" />
+
+  <!-- Subtle architectural drafting guides -->
+  <g stroke="#362759" stroke-width="1" opacity="0.65">
+    <rect x="24" y="24" width="1152" height="272" rx="8" fill="none" />
+    <line x1="24" y1="68" x2="1176" y2="68" opacity="0.35" />
+    <line x1="24" y1="252" x2="1176" y2="252" opacity="0.35" />
+    <line x1="360" y1="24" x2="360" y2="296" opacity="0.35" />
+  </g>
+  <!-- Corner crosshairs -->
+  <g stroke="#6B5B97" stroke-width="1.2" opacity="0.7">
+    <path d="M18,24 H30 M24,18 V30" />
+    <path d="M1170,24 H1182 M1176,18 V30" />
+    <path d="M18,296 H30 M24,290 V302" />
+    <path d="M1170,296 H1182 M1176,290 V302" />
+  </g>
+
+  <!-- Folded Astral Star Emblem (positioned cleanly on left) -->
+  <g transform="translate(96, 52) scale(0.84)">
+    <g clip-path="url(#banner-back-ring)">
+      <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+        fill="none" stroke="#8677B5" stroke-width="11" stroke-linecap="round" />
+      <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+        fill="none" stroke="#F4EFE6" stroke-width="5" stroke-linecap="round" opacity="0.85" />
+    </g>
+    <polygon points="128,22 149,107 128,96" fill="#6B5B97" />
+    <polygon points="128,22 128,96 107,107" fill="#8677B5" />
+    <polygon points="128,22 135,62 128,54 121,62" fill="#F4EFE6" opacity="0.92" />
+    <polygon points="234,128 149,149 160,128" fill="#362759" />
+    <polygon points="234,128 160,128 149,107" fill="#6B5B97" />
+    <polygon points="234,128 194,135 202,128 194,121" fill="#F4EFE6" opacity="0.9" />
+    <polygon points="128,234 107,149 128,160" fill="#362759" />
+    <polygon points="128,234 128,160 149,149" fill="#6B5B97" />
+    <polygon points="128,234 121,194 128,202 135,194" fill="#F4EFE6" opacity="0.9" />
+    <polygon points="22,128 107,107 96,128" fill="#8677B5" />
+    <polygon points="22,128 96,128 107,149" fill="#6B5B97" />
+    <polygon points="22,128 62,121 54,128 62,135" fill="#F4EFE6" opacity="0.92" />
+    <polygon points="128,84 146,110 128,104 110,110" fill="#F4EFE6" opacity="0.88" />
+    <polygon points="172,128 146,146 152,128 146,110" fill="#8677B5" />
+    <polygon points="128,172 110,146 128,152 146,146" fill="#362759" />
+    <polygon points="84,128 110,110 104,128 110,146" fill="#F4EFE6" opacity="0.88" />
+    <polygon points="128,104 152,128 128,152 104,128" fill="#09122D" />
+    <g clip-path="url(#banner-front-ring)">
+      <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+        fill="none" stroke="#09122D" stroke-width="19" />
+      <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+        fill="none" stroke="#8677B5" stroke-width="11" stroke-linecap="round" />
+      <ellipse cx="128" cy="128" rx="92" ry="30" transform="rotate(-38 128 128)"
+        fill="none" stroke="#F4EFE6" stroke-width="5.5" stroke-linecap="round" />
+    </g>
+  </g>
+
+  <!-- Wordmark & Descriptor -->
+  <text x="412" y="158" fill="#F4EFE6"
+    font-family="'Space Grotesk', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif"
+    font-size="76" font-weight="700" letter-spacing="14">HARMORA</text>
+
+  <text x="415" y="196" fill="#8677B5"
+    font-family="'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
+    font-size="18" font-weight="500" letter-spacing="4.5">AGENTIC VIDEO PRODUCTION SYSTEM</text>
+
+  <text x="415" y="230" fill="#8F878F"
+    font-family="'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif"
+    font-size="16" letter-spacing="0.8">One vision. Many disciplines. One creation.</text>
+
+  <!-- Minimal palette bar in bottom-right -->
+  <g transform="translate(972, 266)">
+    <rect x="0" y="0" width="32" height="10" rx="2" fill="#362759" />
+    <rect x="38" y="0" width="32" height="10" rx="2" fill="#6B5B97" />
+    <rect x="76" y="0" width="32" height="10" rx="2" fill="#8677B5" />
+    <rect x="114" y="0" width="32" height="10" rx="2" fill="#F4EFE6" />
+  </g>
+</svg>
