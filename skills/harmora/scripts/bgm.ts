@@ -12,27 +12,28 @@ const VALID_MOODS = ["kinetic-pulse", "velvet-focus", "cinema-swell"] as const;
 type BgmMood = (typeof VALID_MOODS)[number];
 
 function printUsage(): void {
-  console.log(`Harmora Pure-Code Studio Music Engine (48kHz Multi-Stem Composer)
+  console.log(`Harmora Pure-Code Studio Music Engine v2 (48kHz Multi-Stem Narrative Composer)
 
 Usage:
   node skills/harmora/scripts/harmora.mjs bgm generate --project <dir> [options]
   node skills/harmora/scripts/harmora.mjs bgm generate --out <dir> [options]
   node skills/harmora/scripts/harmora.mjs bgm list
 
-Moods (100% pure-code, zero external stock):
-  kinetic-pulse  (DEFAULT) 120 BPM, F minor — Apple-Keynote Indie-Funk / Nu-Disco Velvet Groove
-  velvet-focus   92 BPM,  C major — Soothing Ambient Glass, Felt Piano & Rhodes maj9
-  cinema-swell   78 BPM,  D minor — Expansive Emotional Analog Swells & Wide Vocal Midrange Pocket
+Moods (100% pure-code, 6-section narrative form, Disney/Neo-Soul harmony, zero stock):
+  kinetic-pulse  (DEFAULT) 120 BPM, F minor — Indie-Funk / Nu-Disco w/ Karplus-Strong Guitar & Bass Glissandos
+  velvet-focus   92 BPM,  C major — Ambient Glass, Felt Piano, Bowed Chamber Cello & iv(add9) Heart-Pull
+  cinema-swell   78 BPM,  D minor — Expansive Chamber Strings, Reverse-Piano Lift & Major-9th Sunrise
 
 Options:
   --mood <name>        kinetic-pulse | velvet-focus | cinema-swell (default: kinetic-pulse)
   --project <dir>      Project directory (writes bgm.wav, bgm-meta.json, and bgm/* stems)
   --out <dir>          Explicit output directory (alternative to --project)
-  --duration <sec>     Target duration in seconds (default: auto from timing.json or mood loop)
+  --duration <sec>     Target duration in seconds (default: auto from timing.json or mood form)
   --bpm <n>            Override BPM (e.g. 120, 92, 78)
   --key <str>          Musical key (e.g. "F minor", "A minor", "C major", "D minor")
   --seed <n>           Deterministic RNG seed (default: 42)
-  --timeline <file>    Optional timing.json path for cut-synced intro->vacuum->drop->resolve arrangement
+  --timeline <file>    Optional timing.json path for film-score speech-pause call-and-response v2
+  --loop               Force seamless loop mode even if project timing.json has spoken words
 `);
 }
 
@@ -126,21 +127,32 @@ async function main() {
 
   fs.mkdirSync(outDir, { recursive: true });
 
-  // Auto-detect project timing.json for duration / timeline sync if --project was passed
+  // Auto-detect project timing.json for duration & film-score call-and-response when voiced
+  const forceLoop = hasFlag(flags, "loop");
   let resolvedTimeline = timelineFlag ? path.resolve(timelineFlag) : "";
   let resolvedDuration = durationFlag || "";
   if (projectDir && !resolvedTimeline) {
     const candidateTiming = path.join(projectDir, "timing.json");
-    if (fs.existsSync(candidateTiming) && !resolvedDuration) {
+    if (fs.existsSync(candidateTiming)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(candidateTiming, "utf8")) as {
           totalDurationMs?: number;
+          provider?: string;
+          words?: Array<unknown>;
         };
-        if (parsed.totalDurationMs && parsed.totalDurationMs > 0) {
+        if (!resolvedDuration && parsed.totalDurationMs && parsed.totalDurationMs > 0) {
           resolvedDuration = (parsed.totalDurationMs / 1000).toFixed(3);
         }
+        if (
+          !forceLoop &&
+          parsed.provider !== "silent" &&
+          Array.isArray(parsed.words) &&
+          parsed.words.length > 0
+        ) {
+          resolvedTimeline = candidateTiming;
+        }
       } catch {
-        // Ignore malformed timing.json and let bgm-engine use default loop length
+        // Ignore malformed timing.json and let bgm-engine use default form length
       }
     }
   }

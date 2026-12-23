@@ -1,12 +1,13 @@
 import { useMemo, type CSSProperties } from "react";
 import { createTikTokStyleCaptions, type Caption } from "@remotion/captions";
 import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { useAtelierTheme } from "./AmbientStage";
 import {
-  ATELIER_PALETTES,
+  resolveAtelierPalette,
+  useAtelierTheme,
   withAlpha,
   type AtelierPalette,
   type AtelierThemeName,
+  type ColorWorldName,
 } from "./atelierPalettes";
 import {
   FONT_BODY,
@@ -21,14 +22,11 @@ import { SpecularGlassCard } from "./surfaces";
 import type { TimingData } from "./types";
 
 function resolveTheme(
-  override: AtelierPalette | AtelierThemeName | undefined,
+  override: AtelierPalette | AtelierThemeName | ColorWorldName | undefined,
   ctxTheme: AtelierPalette
 ): AtelierPalette {
   if (!override) return ctxTheme;
-  if (typeof override === "string") {
-    return ATELIER_PALETTES[override] ?? ctxTheme;
-  }
-  return override;
+  return resolveAtelierPalette(override, ctxTheme);
 }
 
 /** Parse inline `*italic serif*` accent segments cleanly. */
@@ -76,7 +74,7 @@ export interface WhisperCaptionsProps {
   bpm?: number;
   /** First downbeat offset in ms for `phrase.beat` anchors (default 0). */
   beatOffsetMs?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   variant?: "clean" | "scrim" | "frostedPill";
   /** Word grouping window in ms for voiced mode (default 1150ms => calm 3-5 word chunks). */
   combineMs?: number;
@@ -104,10 +102,11 @@ interface NormalizedCaptionPage {
 
 /**
  * Soothing, museum-grade editorial captions supporting BOTH voiced `TimingData`
- * karaoke and voiceless beat/phrase reels:
- * - Luminance-focus progression (upcoming 0.38 -> active 1.0 + gentle 3px silk rise -> spoken 0.80)
- * - Smooth 6-frame phrase entrance/exit dissolve
- * - Zero thick comic stroke, zero loud yellow underline, zero slow `backdropFilter`
+ * karaoke and voiceless beat/phrase reels inside a Single Cohesive ColorWorld:
+ * - Luminance-focus progression (upcoming 0.36 -> active 1.0 + gentle 3.5px silk rise -> spoken 0.82)
+ * - Scrim tinted to the EXACT active ColorWorld `canvasBase` hue (zero foreign grey band!)
+ * - Smooth phrase entrance/exit dissolve with zero ghost-overlap
+ * - Zero thick comic stroke, zero loud yellow underline, zero CSS `backdropFilter`
  */
 export const WhisperCaptions = ({
   timing,
@@ -228,6 +227,10 @@ export const WhisperCaptions = ({
   const spokenColor = withAlpha(pal.inkPrimary, 0.82);
   const upcomingColor = withAlpha(pal.inkPrimary, 0.36);
 
+  // World-locked feathered scrim (matches active ColorWorld hue exactly — zero grey band!)
+  const scrimStrong = withAlpha(pal.canvasBase, isDark ? 0.78 : 0.82);
+  const scrimMid = withAlpha(pal.canvasBase, isDark ? 0.28 : 0.26);
+
   return (
     <div
       style={{
@@ -238,7 +241,7 @@ export const WhisperCaptions = ({
         ...style,
       }}
     >
-      {/* Feathered legibility scrim (never a harsh black bar) */}
+      {/* ColorWorld-matched feathered legibility scrim */}
       {variant === "scrim" ? (
         <div
           style={{
@@ -247,9 +250,7 @@ export const WhisperCaptions = ({
             right: 0,
             bottom: 0,
             height: isPortrait ? "34%" : "28%",
-            background: isDark
-              ? "linear-gradient(to top, rgba(8, 9, 13, 0.72) 0%, rgba(8, 9, 13, 0.24) 55%, transparent 100%)"
-              : "linear-gradient(to top, rgba(250, 249, 247, 0.76) 0%, rgba(250, 249, 247, 0.22) 55%, transparent 100%)",
+            background: `linear-gradient(to top, ${scrimStrong} 0%, ${scrimMid} 55%, transparent 100%)`,
           }}
         />
       ) : null}
@@ -388,7 +389,7 @@ export interface KineticHeadlineProps {
   fontSize?: number;
   fontWeight?: number;
   align?: "left" | "center" | "right";
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   color?: string;
   accentColor?: string;
   /** Optional subtle transient blur on each word entry (<= 5px, drops when < 0.15px). */
@@ -413,7 +414,7 @@ export const KineticHeadline = ({
   theme,
   color,
   accentColor,
-  blurRevealPx = 3.5,
+  blurRevealPx = 3.0,
   showCaret = false,
   style,
 }: KineticHeadlineProps) => {
@@ -475,7 +476,7 @@ export const KineticHeadline = ({
           curve: "silkOut",
         });
         const yPct = (1 - sample.clamped) * 108;
-        const blur = Math.min(6, blurRevealPx) * (1 - sample.clamped);
+        const blur = Math.min(6, Math.max(0, blurRevealPx)) * (1 - sample.clamped);
         const tracking = interpolate(sample.clamped, [0, 1], [0.02, -0.03]);
 
         return (
@@ -542,7 +543,7 @@ export interface OdometerNumberProps {
   useCommas?: boolean;
   fontSize?: number;
   fontWeight?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   color?: string;
   style?: CSSProperties;
 }
@@ -624,25 +625,32 @@ export const OdometerNumber = ({
             key={idx}
             style={{
               display: "inline-block",
-              height: "1.12em",
+              height: "1.24em",
+              lineHeight: "1.24em",
               overflow: "hidden",
+              contain: "paint",
+              transformStyle: "flat",
               position: "relative",
               verticalAlign: "bottom",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)",
+              maskImage:
+                "linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)",
             }}
           >
             <span
               style={{
                 display: "flex",
                 flexDirection: "column",
-                transform: `translate3d(0, ${(-displayPos * 1.12).toFixed(4)}em, 0)`,
+                transform: `translate3d(0, ${(-displayPos * 1.24).toFixed(4)}em, 0)`,
               }}
             >
               {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d, dIdx) => (
                 <span
                   key={dIdx}
                   style={{
-                    height: "1.12em",
-                    lineHeight: "1.12em",
+                    height: "1.24em",
+                    lineHeight: "1.24em",
                     display: "block",
                     textAlign: "center",
                   }}

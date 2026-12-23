@@ -180,15 +180,213 @@ def xnorm_to_pan(x_norm: float) -> float:
     return float(np.clip((x_norm - 0.5) * 1.4, -0.78, 0.78))
 
 
-def load_vault_apex_map(skill_dir: Path) -> Dict[str, float]:
-    cat_path = skill_dir / "assets" / "sfx-vault" / "CATALOG.json"
-    if not cat_path.exists():
-        return {}
+def resolve_skill_dir() -> Path:
+    env_skill = os.environ.get("HARMORA_SKILL_DIR", "").strip()
+    if env_skill:
+        p = Path(env_skill).resolve()
+        if p.exists():
+            return p
+    script_dir = Path(__file__).resolve().parent
+    return script_dir.parent
+
+
+def load_vault_catalog_maps(skill_dir: Path, runtime_dir: Optional[Path] = None) -> Tuple[Dict[str, float], Dict[str, float]]:
+    candidates = [skill_dir / "assets" / "sfx-vault" / "CATALOG.json"]
+    if runtime_dir is not None:
+        candidates.append(runtime_dir / "public" / "assets" / "sfx-vault" / "CATALOG.json")
+    cat_path = next((p for p in candidates if p.exists()), None)
+    if cat_path is None:
+        return {}, {}
     try:
         data = json.loads(cat_path.read_text(encoding="utf-8"))
-        return {item["cue"]: float(item.get("apexMs", 0.0)) for item in data.get("sounds", []) if item.get("cue")}
+        apex_map: Dict[str, float] = {}
+        gain_map: Dict[str, float] = {}
+        for item in data.get("sounds", []):
+            cue = item.get("cue")
+            if not cue:
+                continue
+            apex_map[cue] = float(item.get("apexMs", 0.0))
+            if "recommendedGainDb" in item and item["recommendedGainDb"] is not None:
+                gain_map[cue] = float(item["recommendedGainDb"])
+        return apex_map, gain_map
     except Exception:
-        return {}
+        return {}, {}
+
+
+def _cosine_ease_arr(t: np.ndarray) -> np.ndarray:
+    c = np.clip(t, 0.0, 1.0)
+    return 0.5 * (1.0 - np.cos(math.pi * c))
+
+
+def render_bgm_plan_track(
+    bgm_plan: Dict[str, Any],
+    manifest_dir: Path,
+    total_samples: int,
+    sr: int,
+    fps: float,
+    voice_env: np.ndarray,
+    bgm_duck_env: np.ndarray,
+    has_voice: bool,
+) -> Optional[np.ndarray]:
+    """
+    Sample-accurate 48kHz numpy renderer for declarative AudioMix `bgmPlan`:
+    - Vertical 4-stem adaptive layering (`pad`, `bass`, `groove`, `spark` cosine crossfades)
+    - Continuous equal-power lowpass filter sweeps (`muffled.wav` <-> full-range stems)
+    - Pre-drop silence vacuums (`150-250ms` anti-click breath + post-drop bloom)
+    - Smooth edge fades, voice ducking, and transient SFX ducking
+    """
+    stems_rel = str(bgm_plan.get("stemsDir", "bgm")).strip().lstrip("/")
+    stems_dir = (manifest_dir / stems_rel).resolve()
+    if not stems_dir.exists():
+        stems_dir = manifest_dir / "bgm"
+    if not stems_dir.exists():
+        return None
+
+    t_frames = (np.arange(total_samples, dtype=np.float64) / sr) * max(1.0, fps)
+    total_frames = max(1.0, (total_samples / sr) * max(1.0, fps))
+    crossfade_frames = max(1.0, round(fps * 0.8))
+
+    def tile_stereo(path_wav: Path) -> Optional[np.ndarray]:
+        if not path_wav.exists():
+            return None
+        raw = load_audio_stereo(path_wav, sr)
+        if raw.shape[1] >= total_samples:
+            return raw[:, :total_samples].astype(np.float64)
+        reps = int(math.ceil(total_samples / max(1, raw.shape[1])))
+        return np.tile(raw, (1, reps))[:, :total_samples].astype(np.float64)
+
+    # 1. Vertical layer weight curves
+    layer_keys = ("pad", "bass", "groove", "spark")
+    defaults = {"pad": 1.0, "bass": 0.9, "groove": 0.9, "spark": 0.65}
+    layers_cfg = sorted(
+        [x for x in (bgm_plan.get("layers") or []) if isinstance(x, dict)],
+        key=lambda x: float(x.get("startFrame", 0.0)),
+    )
+    layer_curves = {k: np.full(total_samples, defaults[k], dtype=np.float64) for k in layer_keys}
+    if layers_cfg:
+        for idx, seg in enumerate(layers_cfg):
+            sf_i = float(seg.get("startFrame", 0.0))
+            next_sf = float(layers_cfg[idx + 1].get("startFrame", total_frames + 10.0)) if idx + 1 < len(layers_cfg) else (total_frames + 10.0)
+            mask = (t_frames >= sf_i) & (t_frames < next_sf)
+            if not np.any(mask):
+                continue
+            for k in layer_keys:
+                curr_v = float(seg.get(k, defaults[k]))
+                if idx == 0:
+                    layer_curves[k][mask] = curr_v
+                else:
+                    prev_v = float(layers_cfg[idx - 1].get(k, defaults[k]))
+                    s = _cosine_ease_arr((t_frames[mask] - sf_i) / crossfade_frames)
+                    layer_curves[k][mask] = prev_v + (curr_v - prev_v) * s
+
+    dry_bgm = np.zeros((2, total_samples), dtype=np.float64)
+    loaded_any = False
+    for k in layer_keys:
+        st = tile_stereo(stems_dir / f"{k}.wav")
+        if st is not None:
+            dry_bgm += st * layer_curves[k][None, :]
+            loaded_any = True
+    if not loaded_any:
+        fallback = tile_stereo(stems_dir / "bgm.wav") or tile_stereo(manifest_dir / "bgm.wav")
+        if fallback is None:
+            return None
+        dry_bgm = fallback
+
+    # 2. Equal-power muffled filter sweeps
+    sweeps = sorted(
+        [x for x in (bgm_plan.get("filterSweeps") or []) if isinstance(x, dict)],
+        key=lambda x: float(x.get("startFrame", 0.0)),
+    )
+    muffled_st = tile_stereo(stems_dir / "muffled.wav") if sweeps else None
+    if sweeps and muffled_st is not None:
+        open_curve = np.ones(total_samples, dtype=np.float64)
+        first_sw = sweeps[0]
+        open_curve[t_frames < float(first_sw.get("startFrame", 0.0))] = float(np.clip(first_sw.get("fromOpen", 1.0), 0.0, 1.0))
+        for sw in sweeps:
+            s0 = float(sw.get("startFrame", 0.0))
+            s1 = float(sw.get("endFrame", s0 + 1.0))
+            v0 = float(np.clip(sw.get("fromOpen", 1.0), 0.0, 1.0))
+            v1 = float(np.clip(sw.get("toOpen", 1.0), 0.0, 1.0))
+            easing = str(sw.get("easing", "smoothstep"))
+            m_in = (t_frames >= s0) & (t_frames < s1)
+            if np.any(m_in):
+                raw_u = np.clip((t_frames[m_in] - s0) / max(1e-6, s1 - s0), 0.0, 1.0)
+                if easing == "expoIn":
+                    eased = raw_u ** 2.4
+                elif easing == "expoOut":
+                    eased = 1.0 - ((1.0 - raw_u) ** 2.4)
+                elif easing == "linear":
+                    eased = raw_u
+                else:
+                    eased = _cosine_ease_arr(raw_u)
+                open_curve[m_in] = v0 + (v1 - v0) * eased
+            open_curve[t_frames >= s1] = v1
+        dry_mix = np.sin(open_curve * (math.pi * 0.5))
+        wet_mix = np.cos(open_curve * (math.pi * 0.5))
+        bgm_mix = dry_bgm * dry_mix[None, :] + muffled_st * wet_mix[None, :]
+    else:
+        bgm_mix = dry_bgm
+
+    # 3. Declarative silence vacuums + post-drop bloom
+    vac_gain = np.ones(total_samples, dtype=np.float64)
+    for vac in bgm_plan.get("silenceVacuums") or []:
+        if not isinstance(vac, dict):
+            continue
+        drop_f = float(vac.get("dropAtFrame", 0.0))
+        dur_ms = float(np.clip(vac.get("durationMs", 200.0), 60.0, 1200.0))
+        vac_f = max(3.0, round((dur_ms / 1000.0) * fps))
+        start_f = drop_f - vac_f
+        depth = float(np.clip(vac.get("depth", 0.94), 0.0, 1.0))
+        bloom = float(np.clip(vac.get("postDropBloom", 1.12), 1.0, 1.25))
+        bloom_f = max(6.0, round(fps * 0.55))
+        curve = str(vac.get("curve", "suck"))
+        ramp_f = max(1.0, round(fps * 0.018)) if curve == "hard" else max(2.0, round(fps * 0.045))
+
+        m_vac = (t_frames >= start_f) & (t_frames < drop_f)
+        if np.any(m_vac):
+            into = np.clip((t_frames[m_vac] - start_f) / ramp_f, 0.0, 1.0)
+            att = _cosine_ease_arr(into) if curve == "hard" else (into ** 0.72)
+            vac_gain[m_vac] = np.minimum(vac_gain[m_vac], 1.0 - depth * att)
+
+        m_bloom = (t_frames >= drop_f) & (t_frames <= drop_f + bloom_f)
+        if np.any(m_bloom):
+            u = (t_frames[m_bloom] - drop_f) / bloom_f
+            vac_gain[m_bloom] *= 1.0 + (bloom - 1.0) * np.exp(-u * 3.5)
+
+    # 4. Cosine edge fades + voice/SFX ducking
+    seamless = bool(bgm_plan.get("seamlessLoop", False))
+    fi_f = max(4.0, round(fps * 0.14)) if seamless else round(fps * 0.8)
+    fo_f = max(4.0, round(fps * 0.16)) if seamless else round(fps * 1.2)
+    fade_in = _cosine_ease_arr(t_frames / max(1.0, fi_f))
+    fade_out = _cosine_ease_arr((total_frames - t_frames) / max(1.0, fo_f))
+
+    bgm_vol = float(bgm_plan.get("bgmVolume", 0.22 if has_voice else 0.72))
+    duck_amt = float(np.clip(bgm_plan.get("bgmDuckAmount", 0.62), 0.0, 0.85))
+    voice_duck = voice_env.astype(np.float64) * duck_amt if has_voice else np.zeros(total_samples)
+    combined_duck = 1.0 - (1.0 - voice_duck) * (1.0 - np.clip(bgm_duck_env.astype(np.float64), 0.0, 0.75))
+
+    env = np.maximum(0.0, bgm_vol * (1.0 - combined_duck) * vac_gain * fade_in * fade_out)
+    return bgm_mix * env[None, :]
+
+
+def is_dry_transient_cue(cue_name: str) -> bool:
+    low = cue_name.lower()
+    return any(
+        tok in low
+        for tok in (
+            "key-thock",
+            "key-type",
+            "tick-crown",
+            "click-",
+            "snap-magnetic",
+            "toggle-",
+            "pop-bubble",
+            "whoosh",
+            "swell",
+            "sub-",
+            "drop-sub",
+        )
+    )
 
 
 def resolve_cue_file(
@@ -277,16 +475,25 @@ def build_voice_activity_envelope(
     return env
 
 
-def mix_manifest(manifest: Dict[str, Any], manifest_dir: Path, out_wav: Path, pcm24: bool = False) -> Dict[str, Any]:
+def mix_manifest(
+    manifest: Dict[str, Any],
+    manifest_dir: Path,
+    out_wav: Path,
+    pcm24: bool = False,
+    include_bgm_plan: bool = False,
+    bgm_only: bool = False,
+) -> Dict[str, Any]:
     sr = int(manifest.get("sampleRate", DEFAULT_SR))
-    script_dir = Path(__file__).resolve().parent
-    skill_dir = script_dir.parent
+    fps = float(manifest.get("fps", 60.0) or 60.0)
+    skill_dir = resolve_skill_dir()
     runtime_dir = Path(os.environ.get("HARMORA_RUNTIME_DIR", os.path.expanduser("~/.cache/harmora/runtime")))
     extra_roots = [Path(r) for r in manifest.get("assetRoots", [])]
-    apex_map = load_vault_apex_map(skill_dir)
+    apex_map, rec_gain_map = load_vault_catalog_maps(skill_dir, runtime_dir)
+    use_catalog_gain = bool(manifest.get("useCatalogGain", False))
+    mix_bgm_plan = bool(include_bgm_plan or bgm_only or manifest.get("mixBgmPlan", False))
 
-    default_reverb_send = float(manifest.get("roomAirSend", 0.14))
-    room_size = float(manifest.get("roomSize", 0.26))
+    default_reverb_send = float(manifest.get("roomAirSend", 0.08))
+    room_size = float(manifest.get("roomSize", 0.24))
     room_damping = float(manifest.get("roomDamping", 0.80))
 
     cues: List[Dict[str, Any]] = manifest.get("cues", [])
@@ -319,17 +526,23 @@ def mix_manifest(manifest: Dict[str, Any], manifest_dir: Path, out_wav: Path, pc
             pitch_rate *= 2.0 ** (float(cue["pitchSemitones"]) / 12.0)
 
         trim_start_sec = float(cue.get("trimStartSec", cue.get("startFromSec", 0.0)))
-        if "hitAtSec" in cue and cue["hitAtSec"] is not None:
+        hit_at_sec = cue.get("hitAtSec")
+        if hit_at_sec is None and cue.get("hitAtFrame") is not None:
+            hit_at_sec = float(cue["hitAtFrame"]) / max(1.0, fps)
+        if hit_at_sec is not None:
             sound_key = str(cue.get("sound", ""))
             apex_ms = float(cue.get("apexMs", apex_map.get(sound_key, 0.0))) / max(0.25, pitch_rate)
-            raw_start = float(cue["hitAtSec"]) - (apex_ms / 1000.0)
+            raw_start = float(hit_at_sec) - (apex_ms / 1000.0)
             if raw_start < 0.0:
                 trim_start_sec += -raw_start
                 start_sec = 0.0
             else:
                 start_sec = raw_start
         else:
-            start_sec = max(0.0, float(cue.get("startSec", 0.0)))
+            raw_s = cue.get("startSec")
+            if raw_s is None and cue.get("frame") is not None:
+                raw_s = float(cue["frame"]) / max(1.0, fps)
+            start_sec = max(0.0, float(raw_s or 0.0))
 
         start_sec = max(0.0, start_sec + float(cue.get("offsetMs", 0.0)) / 1000.0)
         est_dur = (clip.shape[1] / sr) / max(0.25, pitch_rate)
@@ -370,13 +583,16 @@ def mix_manifest(manifest: Dict[str, Any], manifest_dir: Path, out_wav: Path, pc
             lp_hz = float(np.clip(cue["lowpassHz"], 120.0, sr * 0.45))
             clip = Pedalboard([LowpassFilter(cutoff_frequency_hz=lp_hz)])(clip, sr)
 
-        # Gain (supports gainDb OR linear volume)
+        # Gain (supports gainDb OR linear volume + optional CATALOG.json recommendedGainDb trim)
+        sound_key = str(cue.get("sound", ""))
+        cat_gain_db = rec_gain_map.get(sound_key, 0.0)
         if "gainDb" in cue and cue["gainDb"] is not None:
-            gain = 10.0 ** (float(cue["gainDb"]) / 20.0)
+            total_db = float(cue["gainDb"]) + (cat_gain_db if use_catalog_gain else 0.0)
+            gain = 10.0 ** (total_db / 20.0)
         elif "volume" in cue and cue["volume"] is not None:
-            gain = float(cue["volume"])
+            gain = float(cue["volume"]) * (10.0 ** (cat_gain_db / 20.0) if use_catalog_gain else 1.0)
         else:
-            gain = 1.0
+            gain = 10.0 ** (cat_gain_db / 20.0)
         clip *= gain
 
         # Smooth cosine fade-in / fade-out
@@ -407,7 +623,9 @@ def mix_manifest(manifest: Dict[str, Any], manifest_dir: Path, out_wav: Path, pc
         seg = clip[:, : end - pos]
         sfx_dry[:, pos:end] += seg
 
-        rev_send = float(cue.get("reverbSend", default_reverb_send))
+        # Keep bone-dry clicks/keystrokes/whooshes/subs ZERO-reverb unless explicitly requested!
+        cue_default_rev = 0.0 if is_dry_transient_cue(sound_key or fpath.stem) else default_reverb_send
+        rev_send = float(cue.get("reverbSend", cue_default_rev))
         if rev_send > 1e-4:
             sfx_verb_send[:, pos:end] += seg * rev_send
 
@@ -448,17 +666,35 @@ def mix_manifest(manifest: Dict[str, Any], manifest_dir: Path, out_wav: Path, pc
             carved = Pedalboard([PeakFilter(cutoff_frequency_hz=1800.0, gain_db=-3.2, q=0.85)])(sfx_bus, sr)
             sfx_bus = sfx_bus * (1.0 - voice_env[None, :]) + carved * voice_env[None, :]
 
-    mix = sfx_bus.astype(np.float64)
+    mix = np.zeros((2, total_samples), dtype=np.float64) if bgm_only else sfx_bus.astype(np.float64)
 
-    # Mix optional Voice track
-    if voice_audio is not None:
+    # Mix optional Voice track (skipped in --bgm-only bus export)
+    if voice_audio is not None and not bgm_only:
         v_gain = 10.0 ** (float(voice_cfg.get("gainDb", 0.0)) / 20.0)
         vn = min(total_samples, voice_audio.shape[1])
         mix[:, :vn] += voice_audio[:, :vn] * v_gain
 
-    # Mix optional BGM track (with loop + voice ducking + cue ducking + fades)
+    # Mix optional declarative vertical 4-stem `bgmPlan` (layers + filterSweeps + silenceVacuums!)
+    bgm_plan_cfg = manifest.get("bgmPlan")
+    bgm_plan_mixed = False
+    if mix_bgm_plan and isinstance(bgm_plan_cfg, dict):
+        plan_track = render_bgm_plan_track(
+            bgm_plan_cfg,
+            manifest_dir=manifest_dir,
+            total_samples=total_samples,
+            sr=sr,
+            fps=fps,
+            voice_env=voice_env,
+            bgm_duck_env=bgm_duck_env,
+            has_voice=(voice_audio is not None),
+        )
+        if plan_track is not None:
+            mix += plan_track
+            bgm_plan_mixed = True
+
+    # Mix optional single-file BGM track (with loop + voice ducking + cue ducking + fades)
     bgm_cfg = manifest.get("bgm")
-    if isinstance(bgm_cfg, dict) and bgm_cfg.get("file"):
+    if not bgm_plan_mixed and isinstance(bgm_cfg, dict) and bgm_cfg.get("file"):
         bp = resolve_cue_file({"file": bgm_cfg["file"]}, manifest_dir, skill_dir, runtime_dir, extra_roots)
         bgm_raw = get_cached(bp)
         if bgm_cfg.get("loop", True) and bgm_raw.shape[1] < total_samples:
@@ -532,12 +768,21 @@ def main() -> int:
     parser.add_argument("--manifest", required=True, help="Path to JSON cue manifest")
     parser.add_argument("--out", required=True, help="Output 48kHz stereo WAV path")
     parser.add_argument("--pcm24", action="store_true", help="Write 24-bit PCM instead of 16-bit PCM")
+    parser.add_argument("--include-bgm", action="store_true", help="Also mix declarative bgmPlan vertical stems/sweeps/vacuums")
+    parser.add_argument("--bgm-only", action="store_true", help="Render ONLY the declarative bgmPlan vertical stems/sweeps/vacuums bus")
     args = parser.parse_args()
 
     manifest_path = Path(args.manifest).resolve()
     raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     manifest = {"cues": raw} if isinstance(raw, list) else raw
-    result = mix_manifest(manifest, manifest_path.parent, Path(args.out).resolve(), pcm24=args.pcm24)
+    result = mix_manifest(
+        manifest,
+        manifest_path.parent,
+        Path(args.out).resolve(),
+        pcm24=args.pcm24,
+        include_bgm_plan=args.include_bgm,
+        bgm_only=args.bgm_only,
+    )
     print(json.dumps(result, indent=2))
     return 0
 

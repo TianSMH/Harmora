@@ -1,109 +1,467 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import {
-  ATELIER_PALETTES,
   lerpRgbaOKLab,
+  parseColorString,
+  resolveAtelierPalette,
+  useAtelierTheme,
+  useColorWorld,
   withAlpha,
   type AtelierPalette,
   type AtelierThemeName,
+  type ColorWorldName,
 } from "./atelierPalettes";
+import {
+  computeKeylightShadow,
+  projectWorld3DToViewport,
+  useCamera,
+  useSpatialStage,
+  type HybridCameraPose,
+  type Vec3Tuple,
+} from "./camera";
 import { FONT_BODY, FONT_DISPLAY, FONT_MONO, loadHarmoraFonts } from "./fonts";
 import {
   SILK_CURVES,
   SILK_SPRINGS,
+  inertialFollow,
   organicBreath,
   sampleCurvedTravel,
   silkProgress,
+  type InertialFollowOptions,
+  type LightFilamentPulseSample,
   type SilkCurveName,
 } from "./silkMotion";
 
 // ============================================================================
-// 1. SPECULAR GLASS CARD (GPU-SAFE APPLE LIQUID GLASS — ZERO backdropFilter)
+// 1. VOLUMETRIC LIGHT STAGE (100% GPU-SAFE STUDIO GOD-RAYS & SATIN CAUSTICS)
+//    ZERO CSS backdropFilter, ZERO <feGaussianBlur>, ZERO ctx.filter blur!
 // ============================================================================
 
+export interface VolumetricLightStageProps {
+  /** Override ray color (defaults to active `ColorWorld.volumetricRayColor`). */
+  rayColor?: string;
+  /** Override satin caustic ribbon tint (defaults to active `ColorWorld.causticAccentColor`). */
+  causticColor?: string;
+  /** Studio keylight angle in degrees (defaults to active `ColorWorld.keyLightAngleDeg`). */
+  keyLightAngleDeg?: number;
+  /** Overall volumetric optical intensity multiplier (default inherits `ColorWorld.volumetricIntensity`). */
+  intensity?: number;
+  /** Number of sculpted diagonal volumetric light shafts (default 6). */
+  rayCount?: number;
+  /** Anisotropic satin caustic ribbon strength (0..1, default 0.72). */
+  causticStrength?: number;
+  /** Subtle dust motes illuminated inside the beam cones (0..40, default 18). */
+  moteCount?: number;
+  /** Optional 0..1 musical beat or cue pulse boost. */
+  pulseEnergy?: number;
+  /** Deterministic drift speed multiplier (default 1.0). */
+  speed?: number;
+  /** Internal canvas scale factor (default 0.5 => silky bilinear softness at <0.8ms/frame!). */
+  renderScale?: number;
+  seed?: number;
+  zIndex?: number;
+  style?: CSSProperties;
+}
+
+/**
+ * Deterministic 60fps Canvas2D Volumetric Studio God-Rays & Anisotropic Satin Caustics.
+ * Uses multi-stop additive/screen soft radial/linear gradient cones + curved interference
+ * caustic ribbons at 0.5x bilinear internal scale — ZERO CSS `backdropFilter` and ZERO
+ * `<feGaussianBlur>` for razor-fast headless Chromium 60fps rendering.
+ */
+export const VolumetricLightStage = ({
+  rayColor,
+  causticColor,
+  keyLightAngleDeg,
+  intensity,
+  rayCount = 6,
+  causticStrength = 0.72,
+  moteCount = 18,
+  pulseEnergy = 0,
+  speed = 1.0,
+  renderScale = 0.5,
+  seed = 1,
+  zIndex = 2,
+  style,
+}: VolumetricLightStageProps) => {
+  const frame = useCurrentFrame();
+  const { width, height, fps } = useVideoConfig();
+  const world = useColorWorld();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const resolvedIntensity = Math.max(
+    0,
+    Math.min(2, (intensity ?? world.volumetricIntensity) * (1 + Math.max(0, pulseEnergy) * 0.28))
+  );
+  const resolvedAngle = keyLightAngleDeg ?? world.keyLightAngleDeg;
+  const resolvedRayColor = rayColor ?? world.volumetricRayColor;
+  const resolvedCausticColor = causticColor ?? world.causticAccentColor;
+  const isDark = world.palette.appearance === "dark";
+
+  const scale = Math.max(0.25, Math.min(1, renderScale));
+  const cw = Math.max(64, Math.round(width * scale));
+  const ch = Math.max(64, Math.round(height * scale));
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, cw, ch);
+    if (resolvedIntensity <= 0.01) return;
+
+    const safeFps = Math.max(1, fps);
+    const t = (frame / safeFps) * 0.42 * speed + seed * 3.17;
+    const rayRgb = parseColorString(resolvedRayColor);
+    const causticRgb = parseColorString(resolvedCausticColor);
+    const rgbaRay = (a: number) =>
+      `rgba(${rayRgb.r}, ${rayRgb.g}, ${rayRgb.b}, ${Math.max(0, Math.min(1, a)).toFixed(4)})`;
+    const rgbaCaustic = (a: number) =>
+      `rgba(${causticRgb.r}, ${causticRgb.g}, ${causticRgb.b}, ${Math.max(0, Math.min(1, a)).toFixed(4)})`;
+
+    ctx.save();
+    // Screen blend glows dramatically on dark worlds; source-over preserves delicate
+    // luminous shafts & colored satin caustics cleanly on bright pearl/alabaster worlds.
+    ctx.globalCompositeOperation = isDark ? "screen" : "source-over";
+
+    // 1. Volumetric angled studio god-ray cones anchored along keyLightAngleDeg
+    const rad = (resolvedAngle * Math.PI) / 180;
+    const dirX = -Math.sin(rad);
+    const dirY = Math.cos(rad);
+    const perpX = dirY;
+    const perpY = -dirX;
+
+    const count = Math.max(2, Math.min(12, Math.round(rayCount)));
+    const diagLen = Math.hypot(cw, ch) * 1.18;
+    const baseRayOpacity = (isDark ? 0.072 : 0.095) * resolvedIntensity;
+
+    for (let i = 0; i < count; i++) {
+      const frac = count > 1 ? i / (count - 1) : 0.5;
+      const phase = i * 1.618 + seed * 0.91;
+      const sway =
+        Math.sin(t * 0.72 + phase) * 0.58 +
+        Math.cos(t * 1.29 + phase * 1.37) * 0.42;
+      const shimmer = 0.68 + 0.32 * Math.sin(t * 0.94 + phase * 1.9);
+
+      // Anchor shaft source slightly above top edge shifted along keylight direction
+      const originX = cw * (0.12 + frac * 0.76) - dirX * ch * 0.24 + sway * cw * 0.055;
+      const originY = -ch * 0.14;
+      const endX = originX + dirX * diagLen;
+      const endY = originY + dirY * diagLen;
+
+      const nearHalfW = cw * (0.028 + (i % 3) * 0.012);
+      const farHalfW = cw * (0.13 + (i % 4) * 0.032);
+
+      // Lengthwise attenuation gradient along the shaft
+      const longGrad = ctx.createLinearGradient(originX, originY, endX, endY);
+      const peakA = baseRayOpacity * shimmer * (0.78 + 0.42 * (1 - Math.abs(frac - 0.42)));
+      longGrad.addColorStop(0, rgbaRay(peakA * 1.15));
+      longGrad.addColorStop(0.28, rgbaRay(peakA));
+      longGrad.addColorStop(0.68, rgbaRay(peakA * 0.32));
+      longGrad.addColorStop(1, rgbaRay(0));
+
+      // Draw 3 nested soft tapered cones for feathered edges (ZERO blur filter!)
+      const layers: Array<[number, number]> = [
+        [1.55, 0.32],
+        [1.0, 0.55],
+        [0.46, 0.85],
+      ];
+      for (const [wMult, aMult] of layers) {
+        const nh = nearHalfW * wMult;
+        const fh = farHalfW * wMult;
+        ctx.save();
+        ctx.globalAlpha = aMult;
+        ctx.fillStyle = longGrad;
+        ctx.beginPath();
+        ctx.moveTo(originX - perpX * nh, originY - perpY * nh);
+        ctx.lineTo(originX + perpX * nh, originY + perpY * nh);
+        ctx.lineTo(endX + perpX * fh, endY + perpY * fh);
+        ctx.lineTo(endX - perpX * fh, endY - perpY * fh);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 2. Anisotropic satin caustic interference ribbons
+    if (causticStrength > 0.02) {
+      const ribCount = 5;
+      const cBase = (isDark ? 0.095 : 0.11) * causticStrength * resolvedIntensity;
+      for (let r = 0; r < ribCount; r++) {
+        const rFrac = r / Math.max(1, ribCount - 1);
+        const ph = r * 1.43 + seed * 2.1;
+        const y0 = ch * (0.14 + rFrac * 0.72) + Math.sin(t * 0.65 + ph) * ch * 0.045;
+        const y1 = ch * (0.08 + rFrac * 0.66) + Math.cos(t * 0.88 + ph * 1.2) * ch * 0.075;
+        const y2 = ch * (0.22 + rFrac * 0.70) + Math.sin(t * 0.74 - ph * 0.8) * ch * 0.065;
+        const y3 = ch * (0.16 + rFrac * 0.74) + Math.cos(t * 0.58 + ph) * ch * 0.04;
+
+        // Tangential anisotropic sheen peaking where curve aligns with keylight
+        const sheenPos = 0.25 + 0.5 * (0.5 + 0.5 * Math.sin(t * 0.52 + ph));
+        const ribGrad = ctx.createLinearGradient(0, y0, cw, y3);
+        ribGrad.addColorStop(0, rgbaCaustic(0));
+        ribGrad.addColorStop(Math.max(0.05, sheenPos - 0.24), rgbaCaustic(cBase * 0.42));
+        ribGrad.addColorStop(sheenPos, rgbaRay(cBase * 1.15));
+        ribGrad.addColorStop(Math.min(0.95, sheenPos + 0.24), rgbaCaustic(cBase * 0.36));
+        ribGrad.addColorStop(1, rgbaCaustic(0));
+
+        // Layered soft-width strokes simulate anisotropic refraction without Gaussian blur
+        const strokeWidths = [cw * 0.065, cw * 0.028, cw * 0.008];
+        const strokeAlphas = [0.22, 0.45, 0.85];
+        for (let s = 0; s < strokeWidths.length; s++) {
+          ctx.save();
+          ctx.globalAlpha = strokeAlphas[s];
+          ctx.strokeStyle = ribGrad;
+          ctx.lineWidth = strokeWidths[s];
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(-cw * 0.08, y0);
+          ctx.bezierCurveTo(cw * 0.33, y1, cw * 0.67, y2, cw * 1.08, y3);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // 3. Soft studio top keylight dome bloom
+    const domeX = cw * (0.5 - Math.sin(rad) * 0.32);
+    const domeY = ch * 0.14;
+    const domeR = Math.max(cw, ch) * 0.62;
+    const domeGrad = ctx.createRadialGradient(domeX, domeY, 0, domeX, domeY, domeR);
+    domeGrad.addColorStop(0, rgbaRay((isDark ? 0.16 : 0.22) * resolvedIntensity));
+    domeGrad.addColorStop(0.42, rgbaCaustic((isDark ? 0.06 : 0.08) * resolvedIntensity));
+    domeGrad.addColorStop(1, rgbaRay(0));
+    ctx.fillStyle = domeGrad;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // 4. Micro-motes optically illuminated when drifting inside the keylight cone
+    const motes = Math.max(0, Math.min(40, Math.round(moteCount)));
+    for (let m = 0; m < motes; m++) {
+      const h1 = Math.sin(m * 12.9898 + seed * 4.1414) * 43758.5453;
+      const h2 = Math.sin(m * 78.233 + seed * 1.912) * 43758.5453;
+      const h3 = Math.sin(m * 37.719 + seed * 9.431) * 43758.5453;
+      const f1 = h1 - Math.floor(h1);
+      const f2 = h2 - Math.floor(h2);
+      const f3 = h3 - Math.floor(h3);
+
+      const mx = (((f1 + t * (0.016 + f3 * 0.014) * (m % 2 === 0 ? 1 : -0.6)) % 1) + 1) % 1 * cw;
+      const my = (((f2 - t * (0.018 + f1 * 0.016)) % 1) + 1) % 1 * ch;
+      const twinkle = 0.45 + 0.55 * Math.sin(t * 2.1 + m * 2.3);
+      // Higher illumination in upper/key-lit half of frame
+      const beamIllum = Math.max(0.15, 1 - (my / ch) * 0.72);
+      const rPx = (1.1 + f3 * 2.1) * scale * 2;
+      const a = (isDark ? 0.34 : 0.24) * resolvedIntensity * twinkle * beamIllum;
+
+      const mg = ctx.createRadialGradient(mx, my, 0, mx, my, rPx * 2.4);
+      mg.addColorStop(0, rgbaRay(a));
+      mg.addColorStop(0.45, rgbaRay(a * 0.35));
+      mg.addColorStop(1, rgbaRay(0));
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(mx, my, rPx * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }, [
+    frame,
+    fps,
+    cw,
+    ch,
+    resolvedIntensity,
+    resolvedAngle,
+    resolvedRayColor,
+    resolvedCausticColor,
+    rayCount,
+    causticStrength,
+    moteCount,
+    speed,
+    seed,
+    isDark,
+    scale,
+  ]);
+
+  if (resolvedIntensity <= 0.01) return null;
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", zIndex, overflow: "hidden", ...style }}>
+      <canvas
+        ref={canvasRef}
+        width={cw}
+        height={ch}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          display: "block",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 2. SPECULAR GLASS CARD (REACTIVE SPECULAR BEVELS + PRISM RIM — ZERO backdropFilter)
+// ============================================================================
+
+export interface Tilt3DState {
+  rotateX?: number;
+  rotateY?: number;
+  rotateZ?: number;
+  translateZ?: number;
+}
+
 export interface SpecularGlassCardProps {
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
+  /**
+   * Shortcut for the Single ColorWorld Law: renders this card as a floating high-contrast
+   * hardware slab (`useColorWorld().hardwareSurface`, e.g., obsidian glass inside a pearl world).
+   */
+  hardwareContrast?: boolean;
   radius?: number;
   elevation?: "flat" | "lifted" | "hero";
+  /** Optional elevation height in px for keylight-coupled directional shadow offset. */
+  shadowElevationZ?: number;
   /** Optional localized radial refraction tint near the top specular dome. */
   accentTint?: string;
   /** 0..1 sweeps a soft angled specular sheen across the surface via GPU translate3d. */
   glintProgress?: number;
   /** 0..1 focus / hover illumination (lifts card subtly & brightens rim + dome). */
   focusAmount?: number;
+  /** Directional studio keylight angle in degrees (defaults to active `ColorWorld.keyLightAngleDeg`). */
+  keyLightAngleDeg?: number;
+  /** Physical 3D tilt of this card — physically slides the 1px specular bevel & prism highlight! */
+  tilt3D?: Tilt3DState;
+  /** Couple camera orbit (`useCamera().rotateX/Y`) into bevel catchlight travel (default `true`). */
+  coupleCameraLight?: boolean;
+  /** 0..1 subtle Apple Liquid Glass chromatic prism dispersion rim along grazing catchlight (default 0.42). */
+  prismChromatic?: number;
+  /** 0..1 crisp bevel rim ignition (wire directly from `impactRecoil3D().rimFlash`!). */
+  recoilFlash?: number;
   padding?: string | number;
   style?: CSSProperties;
   innerStyle?: CSSProperties;
   children: ReactNode;
 }
 
-function resolveTheme(theme?: AtelierPalette | AtelierThemeName): AtelierPalette {
-  if (!theme) return ATELIER_PALETTES.obsidianWarm;
-  if (typeof theme === "string") {
-    return ATELIER_PALETTES[theme] ?? ATELIER_PALETTES.obsidianWarm;
-  }
-  return theme;
-}
-
-function elevationShadow(
-  elevation: "flat" | "lifted" | "hero",
-  shadowBase: string,
-  focusAmount: number
-): string {
-  const f = Math.max(0, Math.min(1, focusAmount));
-  if (elevation === "flat") {
-    return `0 1px 2px ${withAlpha(shadowBase, 0.25)}, 0 6px 18px -4px ${withAlpha(shadowBase, 0.22 + f * 0.1)}`;
-  }
-  if (elevation === "hero") {
-    return [
-      `0 1px 2px ${withAlpha(shadowBase, 0.42)}`,
-      `0 14px 32px -6px ${withAlpha(shadowBase, 0.36 + f * 0.08)}`,
-      `0 38px 78px -16px ${withAlpha(shadowBase, 0.48 + f * 0.1)}`,
-    ].join(", ");
-  }
-  return [
-    `0 1px 2px ${withAlpha(shadowBase, 0.34)}`,
-    `0 10px 24px -5px ${withAlpha(shadowBase, 0.28 + f * 0.08)}`,
-    `0 24px 52px -12px ${withAlpha(shadowBase, 0.36 + f * 0.08)}`,
-  ].join(", ");
-}
-
 /**
- * GPU-safe Apple Liquid Glass / matte frosted surface.
- * Uses 2-layer 1px directional specular rim gradients, top inner catchlight,
- * multi-tier ambient elevation shadows, and pure-GPU diagonal glint sweep —
- * ZERO slow CSS `backdropFilter` and ZERO `<feGaussianBlur>`.
+ * GPU-safe Apple Liquid Glass / anodized matte surface with **Reactive Specular Bevels**.
+ * As `tilt3D` or the 3D camera orbits relative to `keyLightAngleDeg`, the `1px` specular
+ * catchlight, subtle chromatic prism rim highlight, inner refraction dome, and keylight-coupled
+ * directional elevation shadow physically slide across the bezel — ZERO CSS `backdropFilter`
+ * and ZERO `<feGaussianBlur>`.
  */
 export const SpecularGlassCard = ({
   theme,
+  hardwareContrast = false,
   radius = 24,
   elevation = "lifted",
+  shadowElevationZ = 0,
   accentTint,
   glintProgress = 0,
   focusAmount = 0,
+  keyLightAngleDeg,
+  tilt3D,
+  coupleCameraLight = true,
+  prismChromatic = 0.42,
+  recoilFlash = 0,
   padding = "24px 28px",
   style,
   innerStyle,
   children,
 }: SpecularGlassCardProps) => {
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const world = useColorWorld();
+  const cam = useCamera();
+
+  const pal = hardwareContrast
+    ? world.hardwareSurface
+    : theme
+      ? resolveAtelierPalette(theme, ctxTheme)
+      : ctxTheme;
+
   const f = Math.max(0, Math.min(1, focusAmount));
+  const flash = Math.max(0, Math.min(1, recoilFlash));
   const glint = Math.max(0, Math.min(1, glintProgress));
+  const prism = Math.max(0, Math.min(1, prismChromatic));
   const isDark = pal.appearance === "dark";
 
-  const rimTop =
-    f > 0.01
-      ? lerpRgbaOKLab(pal.rimHighlight, isDark ? "rgba(255,255,255,0.48)" : "rgba(255,255,255,1)", f)
+  const lightAngle = keyLightAngleDeg ?? world.keyLightAngleDeg;
+  const cardRx = tilt3D?.rotateX ?? 0;
+  const cardRy = tilt3D?.rotateY ?? 0;
+  const cardRz = tilt3D?.rotateZ ?? 0;
+  const cardTz = tilt3D?.translateZ ?? 0;
+
+  // Couple card 3D orientation + camera orbit to physically slide the 1px specular bevel catchlight!
+  const effectivePitch = cardRx + (coupleCameraLight ? cam.rotateX * 0.75 : 0);
+  const effectiveYaw = cardRy + (coupleCameraLight ? cam.rotateY * 0.75 : 0);
+
+  const bevelAngleDeg = 148 + lightAngle * 0.65 - effectiveYaw * 2.15 + effectivePitch * 1.45;
+  const catchCenterPct = Math.max(10, Math.min(86, 22 + effectiveYaw * 1.65 - effectivePitch * 1.15));
+  const catchLeadPct = Math.max(0, catchCenterPct - 18);
+  const catchTrailPct = Math.min(98, catchCenterPct + 24);
+
+  // Specular highlight intensity boosts cleanly on hover focus & impact recoilFlash
+  const litFactor = Math.min(1, f * 0.75 + flash * 0.95);
+  const rimPeak =
+    litFactor > 0.01
+      ? lerpRgbaOKLab(
+          pal.rimHighlight,
+          isDark ? "rgba(255, 252, 246, 0.88)" : "rgba(255, 255, 255, 1)",
+          litFactor
+        )
       : pal.rimHighlight;
-  const rimMid = isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(255, 255, 255, 0.45)";
+  const rimHotspot = isDark
+    ? withAlpha("#FFFBF2", 0.36 + litFactor * 0.56)
+    : withAlpha("#FFFFFF", 0.96);
+  const rimMid = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.46)";
+
+  // Subtle Apple Liquid Glass chromatic dispersion prism along the grazing bevel catchlight
+  const prismAlpha = (isDark ? 0.24 : 0.20) * prism + flash * 0.26 * prism;
+  const prismCyan = `rgba(130, 225, 255, ${(prismAlpha * 0.9).toFixed(3)})`;
+  const prismChampagne = `rgba(255, 226, 178, ${(prismAlpha * 0.95).toFixed(3)})`;
+  const prismViolet = `rgba(168, 152, 255, ${(prismAlpha * 0.85).toFixed(3)})`;
+
   const domeTint = accentTint ?? pal.accentGlow;
+  const domeX = Math.max(14, Math.min(86, 50 - Math.sin((lightAngle * Math.PI) / 180) * 26 - effectiveYaw * 1.4));
+  const domeY = Math.max(0, Math.min(48, 4 + effectivePitch * 0.85));
   const surfaceTop = f > 0.01 ? lerpRgbaOKLab(pal.surface1, pal.surface2, f * 0.7) : pal.surface1;
 
-  const glintX = -140 + glint * 280; // percentage sweep
+  const shadow = computeKeylightShadow({
+    keyLightAngleDeg: lightAngle,
+    elevation,
+    elevationZ: shadowElevationZ + cardTz,
+    cameraRotateX: coupleCameraLight ? cam.rotateX : 0,
+    cameraRotateY: coupleCameraLight ? cam.rotateY : 0,
+    cardRotateX: cardRx,
+    cardRotateY: cardRy,
+    shadowBase: pal.shadowBase,
+    focusAmount: f + flash * 0.35,
+  });
+
+  const glintX = -140 + glint * 280;
   const glintOpacity =
     glint > 0.01 && glint < 0.99
-      ? Math.sin(glint * Math.PI) * (isDark ? 0.2 : 0.38)
+      ? Math.sin(glint * Math.PI) * (isDark ? 0.22 : 0.38)
       : 0;
+
+  const cardTransforms: string[] = [];
+  if (f > 0.005 || Math.abs(cardTz) > 0.02) {
+    cardTransforms.push(`translate3d(0px, ${(-4 * f).toFixed(2)}px, ${cardTz.toFixed(2)}px)`);
+  }
+  if (Math.abs(cardRx) > 0.01) cardTransforms.push(`rotateX(${cardRx.toFixed(2)}deg)`);
+  if (Math.abs(cardRy) > 0.01) cardTransforms.push(`rotateY(${cardRy.toFixed(2)}deg)`);
+  if (Math.abs(cardRz) > 0.01) cardTransforms.push(`rotateZ(${cardRz.toFixed(2)}deg)`);
+
+  const bevelBgLayers = [
+    `linear-gradient(${bevelAngleDeg.toFixed(1)}deg, ${rimPeak} ${catchLeadPct.toFixed(1)}%, ${rimHotspot} ${catchCenterPct.toFixed(1)}%, ${rimMid} ${catchTrailPct.toFixed(1)}%, ${pal.rimShadow} 100%)`,
+  ];
+  if (prismAlpha > 0.012) {
+    bevelBgLayers.unshift(
+      `linear-gradient(${(bevelAngleDeg + 12).toFixed(1)}deg, transparent ${Math.max(0, catchCenterPct - 24).toFixed(1)}%, ${prismCyan} ${Math.max(2, catchCenterPct - 9).toFixed(1)}%, ${prismChampagne} ${catchCenterPct.toFixed(1)}%, ${prismViolet} ${Math.min(98, catchCenterPct + 11).toFixed(1)}%, transparent ${Math.min(100, catchCenterPct + 28).toFixed(1)}%)`
+    );
+  }
 
   return (
     <div
@@ -111,9 +469,13 @@ export const SpecularGlassCard = ({
         position: "relative",
         borderRadius: radius,
         padding: 1.25,
-        background: `linear-gradient(148deg, ${rimTop} 0%, ${rimMid} 38%, ${pal.rimShadow} 100%)`,
-        boxShadow: elevationShadow(elevation, pal.shadowBase, f),
-        transform: f > 0.005 ? `translate3d(0, ${(-4 * f).toFixed(2)}px, 0)` : undefined,
+        background: bevelBgLayers.join(", "),
+        boxShadow:
+          flash > 0.02
+            ? `${shadow.boxShadow}, 0 0 ${(22 * flash).toFixed(1)}px ${withAlpha(pal.accent, 0.36 * flash)}`
+            : shadow.boxShadow,
+        transform: cardTransforms.length > 0 ? cardTransforms.join(" ") : undefined,
+        transformStyle: cardTransforms.length > 0 ? "preserve-3d" : undefined,
         boxSizing: "border-box",
         ...style,
       }}
@@ -125,12 +487,16 @@ export const SpecularGlassCard = ({
           height: "100%",
           borderRadius: Math.max(2, radius - 1.25),
           background: [
-            `radial-gradient(ellipse 85% 52% at 50% 0%, ${domeTint} 0%, transparent 72%)`,
-            `linear-gradient(176deg, ${surfaceTop} 0%, ${pal.surface0} 100%)`,
+            `radial-gradient(ellipse 84% 52% at ${domeX.toFixed(1)}% ${domeY.toFixed(1)}%, ${
+              flash > 0.02 ? withAlpha(pal.accent, 0.24 + flash * 0.22) : domeTint
+            } 0%, transparent 72%)`,
+            `linear-gradient(${(176 - effectiveYaw * 0.6).toFixed(1)}deg, ${surfaceTop} 0%, ${pal.surface0} 100%)`,
           ].join(", "),
           boxShadow: [
-            `inset 0 1px 0 ${pal.innerCatchlight}`,
-            `inset 0 -1px 0 ${isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)"}`,
+            `inset ${(effectiveYaw * -0.06).toFixed(2)}px 1px 0 ${
+              flash > 0.02 ? rimHotspot : pal.innerCatchlight
+            }`,
+            `inset 0 -1px 0 ${isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.035)"}`,
           ].join(", "),
           padding,
           overflow: "hidden",
@@ -161,13 +527,268 @@ export const SpecularGlassCard = ({
 };
 
 // ============================================================================
-// 2. SCULPTED SILK BACKDROP (3D-FEEL TUBULAR / RIBBON WAVE WALLPAPER)
+// 3. 3D BEZIER LIGHT FILAMENT ARC + INERTIAL CONTENT + MONOLITH 3D ANCHOR
+//    (ZERO <feGaussianBlur>, ZERO backdropFilter)
+// ============================================================================
+
+export interface LightFilamentArcProps {
+  /** Pulse state evaluated via `lightFilamentPulse(frame, fps, opts)`. */
+  pulse: LightFilamentPulseSample;
+  /** Primary glowing filament color (defaults to active theme accent). */
+  color?: string;
+  /** Hot-core inner filament color (default `#FFFFFF`). */
+  coreColor?: string;
+  /** Base stroke width in px at hero depth (default 4.5). */
+  strokeWidth?: number;
+  /** Render a whisper-thin architectural guide wire beneath the pulse (default 0.14). */
+  guideOpacity?: number;
+  /** Perspective distance matching `<SpatialStage3D perspectivePx={...} />` (default 1400). */
+  perspectivePx?: number;
+  zIndex?: number;
+  style?: CSSProperties;
+}
+
+function projectStagePoint(
+  pt: [number, number, number],
+  cx: number,
+  cy: number,
+  perspectivePx: number
+): { x: number; y: number; scale: number } {
+  const safeP = Math.max(200, perspectivePx);
+  const denom = Math.max(80, safeP - pt[2]);
+  const scale = safeP / denom;
+  return {
+    x: cx + (pt[0] - cx) * scale,
+    y: cy + (pt[1] - cy) * scale,
+    scale,
+  };
+}
+
+/**
+ * Renders a physical 3D-lofted Bezier energy filament arc connecting a clicked source card
+ * to a receiving card — layered tapered optical glow strokes + hot plasma core,
+ * ZERO `<feGaussianBlur>`.
+ */
+export const LightFilamentArc = ({
+  pulse,
+  color,
+  coreColor = "#FFFFFF",
+  strokeWidth = 4.5,
+  guideOpacity = 0.14,
+  perspectivePx,
+  zIndex = 12,
+  style,
+}: LightFilamentArcProps) => {
+  const { width, height } = useVideoConfig();
+  const pal = useAtelierTheme();
+  const stage = useSpatialStage();
+
+  const resolvedColor = color ?? pal.accent;
+  const pDist = perspectivePx ?? stage.perspectivePx ?? 1400;
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+
+  if (!pulse.active && guideOpacity <= 0.005) return null;
+
+  const [g0, g1, g2, g3] = pulse.controlPoints.map((pt) =>
+    projectStagePoint(pt, cx, cy, pDist)
+  );
+  const guidePath = `M ${g0.x.toFixed(1)} ${g0.y.toFixed(1)} C ${g1.x.toFixed(1)} ${g1.y.toFixed(1)}, ${g2.x.toFixed(1)} ${g2.y.toFixed(1)}, ${g3.x.toFixed(1)} ${g3.y.toFixed(1)}`;
+
+  const projectedPts = pulse.points.map((pt) => ({
+    ...projectStagePoint([pt.x, pt.y, pt.z], cx, cy, pDist),
+    u: pt.u,
+    widthFactor: pt.widthFactor,
+    alpha: pt.alpha,
+  }));
+
+  const head = projectedPts.length > 0 ? projectedPts[projectedPts.length - 1] : null;
+  const headRadius = head ? strokeWidth * 1.45 * head.scale : 0;
+
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        zIndex,
+        overflow: "visible",
+        ...style,
+      }}
+    >
+      {/* Subtle architectural guide spline */}
+      {guideOpacity > 0.005 ? (
+        <path
+          d={guidePath}
+          fill="none"
+          stroke={withAlpha(resolvedColor, guideOpacity)}
+          strokeWidth={1.25}
+          strokeDasharray="4 7"
+          strokeLinecap="round"
+        />
+      ) : null}
+
+      {/* Layered tapered optical segments (outer aura -> mid energy -> white-hot core) */}
+      {pulse.active && projectedPts.length >= 2
+        ? projectedPts.slice(1).map((curr, idx) => {
+            const prev = projectedPts[idx];
+            const segAlpha = Math.max(0, Math.min(1, (prev.alpha + curr.alpha) * 0.5));
+            if (segAlpha <= 0.01) return null;
+            const wScale = (prev.scale + curr.scale) * 0.5;
+            const wBase = strokeWidth * (0.35 + curr.widthFactor * 0.95) * wScale;
+            return (
+              <g key={idx}>
+                <line
+                  x1={prev.x.toFixed(1)}
+                  y1={prev.y.toFixed(1)}
+                  x2={curr.x.toFixed(1)}
+                  y2={curr.y.toFixed(1)}
+                  stroke={withAlpha(resolvedColor, segAlpha * 0.22)}
+                  strokeWidth={(wBase * 3.8).toFixed(2)}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={prev.x.toFixed(1)}
+                  y1={prev.y.toFixed(1)}
+                  x2={curr.x.toFixed(1)}
+                  y2={curr.y.toFixed(1)}
+                  stroke={withAlpha(resolvedColor, segAlpha * 0.72)}
+                  strokeWidth={(wBase * 1.65).toFixed(2)}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={prev.x.toFixed(1)}
+                  y1={prev.y.toFixed(1)}
+                  x2={curr.x.toFixed(1)}
+                  y2={curr.y.toFixed(1)}
+                  stroke={withAlpha(coreColor, segAlpha * 0.95)}
+                  strokeWidth={Math.max(1.1, wBase * 0.65).toFixed(2)}
+                  strokeLinecap="round"
+                />
+              </g>
+            );
+          })
+        : null}
+
+      {/* Luminous plasma head orb (pure concentric radial circles — zero SVG blur!) */}
+      {pulse.active && head && head.alpha > 0.02 ? (
+        <g>
+          <circle
+            cx={head.x.toFixed(1)}
+            cy={head.y.toFixed(1)}
+            r={(headRadius * 3.1).toFixed(1)}
+            fill={withAlpha(resolvedColor, head.alpha * 0.16)}
+          />
+          <circle
+            cx={head.x.toFixed(1)}
+            cy={head.y.toFixed(1)}
+            r={(headRadius * 1.75).toFixed(1)}
+            fill={withAlpha(resolvedColor, head.alpha * 0.45)}
+          />
+          <circle
+            cx={head.x.toFixed(1)}
+            cy={head.y.toFixed(1)}
+            r={(headRadius * 0.85).toFixed(1)}
+            fill={withAlpha(coreColor, head.alpha * 0.96)}
+          />
+        </g>
+      ) : null}
+    </svg>
+  );
+};
+
+export interface InertialContentProps extends InertialFollowOptions {
+  style?: CSSProperties;
+  children: ReactNode;
+}
+
+/**
+ * Disney Follow-Through Wrapper: wraps inner card text/badges/icons so they lag
+ * `3–5f` behind parent card acceleration and settle organically.
+ */
+export const InertialContent = ({
+  style,
+  children,
+  ...followOpts
+}: InertialContentProps) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const follow = inertialFollow(frame, fps, followOpts);
+
+  return (
+    <div
+      style={{
+        ...follow.style,
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+
+export interface MonolithOverlayAnchorProps {
+  /** 3D world position on/beside a Three.js `LookDev3D` anodized monolith. */
+  worldPosition: Vec3Tuple;
+  /** Shared `HybridCameraPose` computed via `cameraStateToThreePose(...)`. */
+  cameraPose: HybridCameraPose;
+  /** Optional constant pixel offset in screen space after projection. */
+  offsetX?: number;
+  offsetY?: number;
+  /** Scale overlay with 3D perspective depth (default `true`). */
+  scaleWithDepth?: boolean;
+  style?: CSSProperties;
+  children: ReactNode;
+}
+
+/**
+ * Hybrid 3D Bridge Overlay Anchor: pins crisp 2D `<SpecularGlassCard />` badges or callouts
+ * mathematically onto any 3D coordinate of a Three.js `LookDev3D` hero monolith on a shared camera.
+ */
+export const MonolithOverlayAnchor = ({
+  worldPosition,
+  cameraPose,
+  offsetX = 0,
+  offsetY = 0,
+  scaleWithDepth = true,
+  style,
+  children,
+}: MonolithOverlayAnchorProps) => {
+  const { width, height } = useVideoConfig();
+  const proj = projectWorld3DToViewport(worldPosition, cameraPose, { width, height });
+  if (!proj.visible) return null;
+
+  const px = proj.x + offsetX;
+  const py = proj.y + offsetY;
+  const sc = scaleWithDepth ? proj.scale : 1;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        transform: `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) translate(-50%, -50%) scale(${sc.toFixed(4)})`,
+        transformOrigin: "50% 50%",
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+
+// ============================================================================
+// 4. SCULPTED SILK BACKDROP (3D-FEEL TUBULAR / RIBBON WAVE WALLPAPER)
 // ============================================================================
 
 export type SculptedBackdropVariant = "tubes" | "waves" | "alabaster" | "obsidian";
 
 export interface SculptedSilkBackdropProps {
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   variant?: SculptedBackdropVariant;
   /** Number of sculpted ribbons/tubes (default 6). */
   ribbonCount?: number;
@@ -194,7 +815,8 @@ export const SculptedSilkBackdrop = ({
 }: SculptedSilkBackdropProps) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const pal = theme ? resolveAtelierPalette(theme, ctxTheme) : ctxTheme;
   const t = (frame / Math.max(1, fps)) * 0.55 * speed;
 
   const [stopLight, stopMid, stopDeep] = pal.silkStops;
@@ -202,11 +824,10 @@ export const SculptedSilkBackdrop = ({
 
   if (variant === "alabaster" || variant === "obsidian") {
     const breath = organicBreath(frame, fps, { ampX: 38, ampY: 28, speed: 0.7 * speed });
-    const isLight = variant === "alabaster";
-    const bgA = isLight ? "#FAF9F7" : "#0A0B0F";
-    const bgB = isLight ? "#F1EDE6" : "#13151C";
-    const poolA = isLight ? withAlpha(pal.ambientKey, 0.16) : withAlpha(pal.ambientKey, 0.18);
-    const poolB = isLight ? withAlpha(pal.ambientFill, 0.14) : withAlpha(pal.ambientFill, 0.14);
+    const bgA = pal.canvasBase;
+    const bgB = pal.canvasDeep;
+    const poolA = withAlpha(pal.ambientKey, variant === "alabaster" ? 0.16 : 0.18);
+    const poolB = withAlpha(pal.ambientFill, 0.14);
 
     return (
       <AbsoluteFill
@@ -352,7 +973,7 @@ export const SculptedSilkBackdrop = ({
 };
 
 // ============================================================================
-// 3. MORPH CARD (DETERMINISTIC FLIP SHARED-ELEMENT CONTAINER MORPH)
+// 5. MORPH CARD (DETERMINISTIC FLIP SHARED-ELEMENT CONTAINER MORPH)
 // ============================================================================
 
 export interface MorphRect {
@@ -368,7 +989,8 @@ export interface MorphCardProps {
   to: MorphRect;
   /** 0..1 eased morph progress (typically from silkProgress or choreo.eval). */
   progress: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
+  hardwareContrast?: boolean;
   elevation?: "flat" | "lifted" | "hero";
   fromContent: ReactNode;
   toContent: ReactNode;
@@ -391,6 +1013,7 @@ export const MorphCard = ({
   to,
   progress,
   theme,
+  hardwareContrast = false,
   elevation = "hero",
   fromContent,
   toContent,
@@ -433,6 +1056,7 @@ export const MorphCard = ({
     >
       <SpecularGlassCard
         theme={theme}
+        hardwareContrast={hardwareContrast}
         radius={radius}
         elevation={elevation}
         glintProgress={glintOnMidpoint ? p : 0}
@@ -472,7 +1096,7 @@ export const MorphCard = ({
 };
 
 // ============================================================================
-// 4. ORBITAL RING (RADIAL HAPTIC CROWN DOTS OR ORBITING ICON WHEEL)
+// 6. ORBITAL RING (RADIAL HAPTIC CROWN DOTS OR ORBITING ICON WHEEL)
 // ============================================================================
 
 export interface OrbitalRingProps {
@@ -490,7 +1114,7 @@ export interface OrbitalRingProps {
   orbitDegPerSec?: number;
   /** Dot size in px when using dot mode (default 14). */
   dotSize?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   activeColor?: string;
   inactiveColor?: string;
   /** Optional centered label/metric inside the ring. */
@@ -519,7 +1143,8 @@ export const OrbitalRing = ({
 }: OrbitalRingProps) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const pal = theme ? resolveAtelierPalette(theme, ctxTheme) : ctxTheme;
 
   const local = frame - enterFrame;
   if (local < 0) return null;
@@ -627,7 +1252,7 @@ export const OrbitalRing = ({
 };
 
 // ============================================================================
-// 5. INTERACTIVE CURSOR (ARC-LENGTH BEZIER + CLICK RIPPLE + PROXIMITY HOOK)
+// 7. INTERACTIVE CURSOR (ARC-LENGTH BEZIER + CLICK RIPPLE + PROXIMITY HOOK)
 // ============================================================================
 
 export interface CursorWaypoint {
@@ -737,7 +1362,7 @@ export function evaluateCursorProximity(
 export interface InteractiveCursorProps {
   waypoints: CursorWaypoint[];
   size?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
   showHalo?: boolean;
   /** Optional entrance fade-in frame (default first waypoint frame - 8). */
   enterFrame?: number;
@@ -762,7 +1387,8 @@ export const InteractiveCursor = ({
 }: InteractiveCursorProps) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const pal = theme ? resolveAtelierPalette(theme, ctxTheme) : ctxTheme;
 
   if (!waypoints || waypoints.length === 0) return null;
   const sorted = [...waypoints].sort((a, b) => a.frame - b.frame);
@@ -889,7 +1515,7 @@ export const InteractiveCursor = ({
 };
 
 // ============================================================================
-// 6. TACTILE SWITCH (APPLE GLASS/MATTE SUCCESSOR TO COMIC TogglePillBadge)
+// 8. TACTILE SWITCH (APPLE GLASS/MATTE SUCCESSOR TO COMIC TogglePillBadge)
 // ============================================================================
 
 export interface TactileSwitchProps {
@@ -897,7 +1523,8 @@ export interface TactileSwitchProps {
   enabled: boolean;
   toggleAtFrame?: number;
   enterFrame?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
+  hardwareContrast?: boolean;
   accentColor?: string;
   style?: CSSProperties;
 }
@@ -912,13 +1539,20 @@ export const TactileSwitch = ({
   toggleAtFrame,
   enterFrame = 0,
   theme,
+  hardwareContrast = false,
   accentColor,
   style,
 }: TactileSwitchProps) => {
   loadHarmoraFonts();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const world = useColorWorld();
+  const pal = hardwareContrast
+    ? world.hardwareSurface
+    : theme
+      ? resolveAtelierPalette(theme, ctxTheme)
+      : ctxTheme;
 
   const localEnter = frame - enterFrame;
   if (localEnter < 0) return null;
@@ -1009,7 +1643,7 @@ export const TactileSwitch = ({
 };
 
 // ============================================================================
-// 7. LUMINOUS PROMPT CARD (MACOS GLASS SUCCESSOR TO FLAT PromptCard)
+// 9. LUMINOUS PROMPT CARD (MACOS GLASS SUCCESSOR TO FLAT PromptCard)
 // ============================================================================
 
 export interface LuminousPromptCardProps {
@@ -1018,7 +1652,8 @@ export interface LuminousPromptCardProps {
   startFrame?: number;
   typeStartFrame?: number;
   charsPerSecond?: number;
-  theme?: AtelierPalette | AtelierThemeName;
+  theme?: AtelierPalette | AtelierThemeName | ColorWorldName;
+  hardwareContrast?: boolean;
   width?: number;
   /** Render authentic macOS traffic-light window controls. */
   showWindowDots?: boolean;
@@ -1026,6 +1661,9 @@ export interface LuminousPromptCardProps {
   actionLabel?: string;
   /** Optional frame when action pill illuminates/presses. */
   actionTriggerFrame?: number;
+  /** Optional physical 3D tilt & recoil flash forwarded directly to `SpecularGlassCard`. */
+  tilt3D?: Tilt3DState;
+  recoilFlash?: number;
   style?: CSSProperties;
 }
 
@@ -1041,16 +1679,25 @@ export const LuminousPromptCard = ({
   typeStartFrame,
   charsPerSecond = 26,
   theme,
+  hardwareContrast = false,
   width = 860,
   showWindowDots = true,
   actionLabel,
   actionTriggerFrame,
+  tilt3D,
+  recoilFlash = 0,
   style,
 }: LuminousPromptCardProps) => {
   loadHarmoraFonts();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const pal = resolveTheme(theme);
+  const ctxTheme = useAtelierTheme();
+  const world = useColorWorld();
+  const pal = hardwareContrast
+    ? world.hardwareSurface
+    : theme
+      ? resolveAtelierPalette(theme, ctxTheme)
+      : ctxTheme;
 
   const local = frame - startFrame;
   if (local < 0) return null;
@@ -1087,6 +1734,8 @@ export const LuminousPromptCard = ({
         radius={28}
         elevation="hero"
         glintProgress={enter.clamped * 0.85}
+        tilt3D={tilt3D}
+        recoilFlash={recoilFlash}
         padding="24px 30px 28px"
       >
         {showWindowDots || header ? (

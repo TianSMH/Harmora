@@ -33,6 +33,207 @@ export interface MasterOptions {
   audioBitrate?: string;
 }
 
+/** Hard broadcast cap on narrated Side-channel trim (prevents blind +16.5 dB BGM/SFX explosion!). */
+export const MAX_VOICED_SIDE_BOOST_DB = 3.5;
+const MAX_VOICED_SIDE_GAIN = Math.pow(10, MAX_VOICED_SIDE_BOOST_DB / 20); // ~1.4962x
+const MAX_VOICELESS_SIDE_GAIN = Math.pow(10, 2.0 / 20); // ~1.2589x
+
+/** Target BGM loudness window under -14.0 LUFS narration (-13..-16 dB effortless clarity during speech). */
+export const VOICED_BGM_MIN_LUFS = -30.0;
+export const VOICED_BGM_DEFAULT_LUFS = -28.0;
+export const VOICED_BGM_MAX_LUFS = -27.0;
+
+const SR = 48000;
+
+// ============================================================================
+// Pure-TypeScript Deadlock-Free 4th-Order Linkwitz-Riley (LR4) Vocal-Pocket DSP
+// Eliminates FFmpeg libavfilter `acrossover + sidechaincompress + amix` cyclic deadlocks!
+// ============================================================================
+
+interface BiquadCoeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+}
+
+function designButterworth2(type: "lowpass" | "highpass", cutoffHz: number, sr: number): BiquadCoeffs {
+  const w0 = (2 * Math.PI * cutoffHz) / sr;
+  const cosW0 = Math.cos(w0);
+  const sinW0 = Math.sin(w0);
+  const alpha = sinW0 / Math.SQRT2; // Q = 1/sqrt(2) Butterworth 2nd-order
+  const a0 = 1 + alpha;
+  if (type === "lowpass") {
+    const b1 = 1 - cosW0;
+    const b0 = b1 * 0.5;
+    return {
+      b0: b0 / a0,
+      b1: b1 / a0,
+      b2: b0 / a0,
+      a1: (-2 * cosW0) / a0,
+      a2: (1 - alpha) / a0,
+    };
+  }
+  const b1 = -(1 + cosW0);
+  const b0 = (1 + cosW0) * 0.5;
+  return {
+    b0: b0 / a0,
+    b1: b1 / a0,
+    b2: b0 / a0,
+    a1: (-2 * cosW0) / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
+
+function biquadFilterPass(src: Float32Array, c: BiquadCoeffs, reverse = false): Float32Array {
+  const n = src.length;
+  const out = new Float32Array(n);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  if (!reverse) {
+    for (let i = 0; i < n; i++) {
+      const x0 = src[i];
+      const y0 = c.b0 * x0 + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+      out[i] = y0;
+      x2 = x1;
+      x1 = x0;
+      y2 = y1;
+      y1 = y0;
+    }
+  } else {
+    for (let i = n - 1; i >= 0; i--) {
+      const x0 = src[i];
+      const y0 = c.b0 * x0 + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+      out[i] = y0;
+      x2 = x1;
+      x1 = x0;
+      y2 = y1;
+      y1 = y0;
+    }
+  }
+  return out;
+}
+
+/** Zero-phase 4th-order Linkwitz-Riley (LR4 = forward + backward 2nd-order Butterworth). */
+function zeroPhaseLR4(src: Float32Array, type: "lowpass" | "highpass", cutoffHz: number, sr: number): Float32Array {
+  const c = designButterworth2(type, cutoffHz, sr);
+  const fwd = biquadFilterPass(src, c, false);
+  return biquadFilterPass(fwd, c, true);
+}
+
+/** Smooth speech-band (180-3600 Hz) envelope follower carving exact `maxDuckDb` (-4.5 dB) during speech. */
+function computeSpeechPocketGain(
+  voiceMono: Float32Array,
+  sr: number,
+  maxDuckDb = 4.5,
+  thresholdDb = -22.5,
+  attackMs = 14,
+  releaseMs = 200
+): Float32Array {
+  const n = voiceMono.length;
+  const hp = biquadFilterPass(voiceMono, designButterworth2("highpass", 180, sr), false);
+  const bp = biquadFilterPass(hp, designButterworth2("lowpass", 3600, sr), false);
+
+  const hop = Math.max(16, Math.round(0.005 * sr)); // 5ms blocks
+  const numBlocks = Math.max(1, Math.ceil(n / hop));
+  const blkGain = new Float32Array(numBlocks);
+
+  const dtMs = (hop / sr) * 1000;
+  const aAtt = Math.exp(-dtMs / Math.max(1, attackMs));
+  const aRel = Math.exp(-dtMs / Math.max(1, releaseMs));
+
+  let env = 0;
+  for (let b = 0; b < numBlocks; b++) {
+    const s0 = b * hop;
+    const s1 = Math.min(n, s0 + hop);
+    let sumSq = 0;
+    for (let i = s0; i < s1; i++) sumSq += bp[i] * bp[i];
+    const rms = Math.sqrt(sumSq / Math.max(1, s1 - s0) + 1e-14);
+    env = rms > env ? aAtt * env + (1 - aAtt) * rms : aRel * env + (1 - aRel) * rms;
+    const envDb = 20 * Math.log10(Math.max(env, 1e-7));
+    const excess = Math.max(0, envDb - thresholdDb);
+    const grDb = Math.min(maxDuckDb, excess * 0.56);
+    blkGain[b] = Math.pow(10, -grDb / 20);
+  }
+
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const pos = i / hop;
+    const b0 = Math.min(numBlocks - 1, Math.floor(pos));
+    const b1 = Math.min(numBlocks - 1, b0 + 1);
+    const frac = pos - b0;
+    out[i] = blkGain[b0] * (1 - frac) + blkGain[b1] * frac;
+  }
+  return out;
+}
+
+/** Applies exact phase-flat 4th-order Linkwitz-Riley 240-3400Hz vocal pocket to a mono channel. */
+function applyLR4VocalPocketMono(sig: Float32Array, pocketGain: Float32Array, sr: number): Float32Array {
+  const n = sig.length;
+  const lo = zeroPhaseLR4(sig, "lowpass", 240, sr);
+  const hi = zeroPhaseLR4(sig, "highpass", 3400, sr);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const mid = sig[i] - lo[i] - hi[i];
+    const g = i < pocketGain.length ? pocketGain[i] : 1.0;
+    out[i] = lo[i] + mid * g + hi[i];
+  }
+  return out;
+}
+
+function decodeStereoPcm48k(filePath: string): { left: Float32Array; right: Float32Array } {
+  const res = spawnSync(
+    "ffmpeg",
+    ["-v", "error", "-i", filePath, "-vn", "-ar", String(SR), "-ac", "2", "-f", "f32le", "pipe:1"],
+    { maxBuffer: 512 * 1024 * 1024 }
+  );
+  if (res.status !== 0 || !res.stdout) {
+    throw new Error(`decodeStereoPcm48k failed for ${filePath}: ${res.stderr?.toString("utf8") ?? ""}`);
+  }
+  const buf = res.stdout as Buffer;
+  const frames = Math.floor(buf.length / 8);
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    left[i] = buf.readFloatLE(i * 8);
+    right[i] = buf.readFloatLE(i * 8 + 4);
+  }
+  return { left, right };
+}
+
+function writeStereoWav16(outPath: string, left: Float32Array, right: Float32Array, sr = SR): void {
+  const n = Math.min(left.length, right.length);
+  const dataBytes = n * 4;
+  const buf = Buffer.allocUnsafe(44 + dataBytes);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(2, 22); // stereo
+  buf.writeUInt32LE(sr, 24);
+  buf.writeUInt32LE(sr * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+
+  let off = 44;
+  for (let i = 0; i < n; i++) {
+    const l = Math.max(-0.98, Math.min(0.98, left[i]));
+    const r = Math.max(-0.98, Math.min(0.98, right[i]));
+    buf.writeInt16LE(Math.round(l * 32767), off);
+    buf.writeInt16LE(Math.round(r * 32767), off + 2);
+    off += 4;
+  }
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, buf);
+}
+
 /**
  * Measures EBU R128 Integrated LUFS, Loudness Range (LRA), Inter-Sample True Peak (dBTP),
  * and sample RMS/peak on any audio or video file using FFmpeg.
@@ -60,70 +261,39 @@ export function measureAudioTelemetry(filePath: string): Ebur128Report {
   };
 }
 
-function measureMidSideRmsDb(filePath: string): { midDb: number; sideDb: number } | null {
-  const mRes = spawnSync(
-    "ffmpeg",
-    ["-hide_banner", "-i", filePath, "-vn", "-af", "pan=mono|c0=0.5*c0+0.5*c1,volumedetect", "-f", "null", "-"],
-    { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }
-  );
-  const sRes = spawnSync(
-    "ffmpeg",
-    ["-hide_banner", "-i", filePath, "-vn", "-af", "pan=mono|c0=0.5*c0-0.5*c1,highpass=f=135:poles=2,volumedetect", "-f", "null", "-"],
-    { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }
-  );
-  const mm = (mRes.stderr ?? "").match(/mean_volume:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dB/i);
-  const sm = (sRes.stderr ?? "").match(/mean_volume:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dB/i);
-  if (!mm || !sm) return null;
-  const midDb = parseFloat(mm[1]);
-  const sideDb = parseFloat(sm[1]);
-  if (!Number.isFinite(midDb) || !Number.isFinite(sideDb)) return null;
-  return { midDb, sideDb };
-}
-
 /**
- * Zero-phase-notch studio master-bus conditioning chain (pre-loudnorm):
- *  1. 48kHz high-precision SoXR resample + 28 Hz sub-sonic DC/rumble cleanup
- *  2. True Mid/Side Elliptical Mono-Bass (<135Hz side-channel highpass ONLY -> leaves Mid 100% phase-flat!)
- *  3. Adaptive M/S Stereo Halo Guard: because mono narration sits 100% in Mid (`L - R = 0`), lifting the
- *     >135Hz Side channel cleanly opens the surrounding stereo BGM/SFX soundstage around the center voice
- *     (targeting lush Side/Mid ~0.28..0.36 & StereoCorr ~0.76..0.85 with ZERO voice phase smear!).
- *  4. Warm velvet broadcast EQ + gentle optical glue compression (1.40:1..1.55:1, zero transient crushing).
+ * Single-stream deadlock-free studio master-bus conditioning chain (used on voiceless renders and
+ * post-LR4 voiced WAVs — ZERO acrossover, ZERO sidechaincompress, ZERO multi-branch amix!).
  */
-function buildMasterConditioningGraph(
-  inputLabel: string,
-  outLabel: string,
-  voicedMode: boolean,
-  sideGainOverride?: number
-): string {
-  const sideGain = sideGainOverride ?? (voicedMode ? 2.2 : 1.06);
-  const sideVocalPocket = voicedMode
-    ? ",equalizer=f=480:t=q:w=0.9:g=-1.8,equalizer=f=2200:t=q:w=0.85:g=-2.0"
-    : "";
+function buildSingleStreamGlueFilter(voicedMode: boolean, sideGainOverride?: number): string {
+  const rawSideGain = sideGainOverride ?? (voicedMode ? 1.0 : 1.06);
+  const maxAllowed = voicedMode ? MAX_VOICED_SIDE_GAIN : MAX_VOICELESS_SIDE_GAIN;
+  const sideGain = Math.max(0.7, Math.min(maxAllowed, rawSideGain));
 
   const eqChain = voicedMode
     ? [
-        "equalizer=f=95:t=q:w=0.85:g=1.2",
-        "equalizer=f=340:t=q:w=1.1:g=-1.0",
-        "equalizer=f=3800:t=q:w=1.2:g=-1.0",
+        "highpass=f=28:poles=2",
+        "equalizer=f=95:t=q:w=0.85:g=0.9",
+        "equalizer=f=340:t=q:w=1.1:g=-0.9",
+        "equalizer=f=3800:t=q:w=1.2:g=-0.6",
         "acompressor=threshold=-17dB:ratio=1.40:attack=24:release=190:knee=5:makeup=1.0",
       ].join(",")
     : [
+        "highpass=f=28:poles=2",
         "equalizer=f=90:t=q:w=0.85:g=0.8",
         "equalizer=f=310:t=q:w=1.1:g=-0.8",
         "equalizer=f=3400:t=q:w=1.4:g=-0.5",
         "acompressor=threshold=-16dB:ratio=1.55:attack=24:release=185:knee=4:makeup=1.0",
       ].join(",");
 
+  if (voicedMode) {
+    // Voiced M/S mono-bass + <= +3.5 dB Side trim + LR4 vocal pocket are already applied in zero-deadlock DSP!
+    return `aresample=48000:resampler=soxr:precision=28,aformat=sample_fmts=fltp:channel_layouts=stereo,${eqChain}`;
+  }
+
   return (
-    `[${inputLabel}]aresample=48000:resampler=soxr:precision=28,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
-    `highpass=f=28:poles=2,asplit=2[ms_m_in][ms_s_in];` +
-    // Mid channel (L+R)/2: 100% untouched phase!
-    `[ms_m_in]pan=mono|c0=0.5*c0+0.5*c1[ms_mid];` +
-    // Side channel (L-R)/2: highpassed at 135Hz so <135Hz is 100% pure mono with ZERO crossover phase notch!
-    `[ms_s_in]pan=mono|c0=0.5*c0-0.5*c1,highpass=f=135:poles=2${sideVocalPocket},volume=${sideGain.toFixed(2)}[ms_side];` +
-    // Reconstruct stereo L = Mid + Side, R = Mid - Side
-    `[ms_mid][ms_side]amerge=inputs=2,pan=stereo|c0=c0+c1|c1=c0-c1,` +
-    `${eqChain}[${outLabel}]`
+    `aresample=48000:resampler=soxr:precision=28,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+    `stereotools=mlev=1.0:slev=${sideGain.toFixed(3)},${eqChain}`
   );
 }
 
@@ -158,13 +328,12 @@ function parseLoudnormJson(stderr: string): LoudnormMeasurements | null {
  * (stream-copying H.264 video with ZERO re-encode loss and encoding clean 48kHz 256k AAC ONCE).
  *
  * Hybrid Voiced Mode (`narrationPath` present):
- *  - Uses the standalone narration waveform as a sidechain key on the **Side channel's 240–3400Hz band**
- *    (carving a clean vocal pocket around the narrator while keeping <135Hz warm mono bass AND lush
- *    stereo BGM atmosphere wide and alive around the voice!).
+ *  - Executes 100% deadlock-free pure-TS M/S conditioning (<135 Hz pure mono bass, Side trim
+ *    HARD-CAPPED <= +3.5 dB) + zero-phase 4th-order Linkwitz-Riley 240-3400Hz vocal-pocket
+ *    carving (-4.5 dB during speech) on the Side channel!
  */
 export function applyStudioMaster(filePath: string, options: MasterOptions = {}): Ebur128Report {
   const targetLufs = options.targetLufs ?? -14.0;
-  // Target -1.4 dBTP internally so post-AAC psychoacoustic peaks stay strictly <= -1.0 dBTP!
   const truePeakDb = options.truePeakDb ?? -1.4;
   const lra = options.lra ?? 8.0;
   const audioBitrate = options.audioBitrate ?? "256k";
@@ -174,193 +343,318 @@ export function applyStudioMaster(filePath: string, options: MasterOptions = {})
   const ext = path.extname(filePath) || ".mp4";
   const base = path.basename(filePath, ext);
   const tmpPath = path.join(dir, `.${base}.master-tmp${ext}`);
+  const tmpPreWav = path.join(dir, `.${base}.voiced-pre.wav`);
 
-  // Measure input Mid/Side RMS so voiced mixes automatically open surrounding stereo BGM/SFX to a lush,
-  // enveloping ~0.30 Side/Mid ratio (StereoCorr ~0.82) without EVER touching or smearing center narration!
-  let adaptiveSideGain: number | undefined;
-  if (hasNarration) {
-    const ms = measureMidSideRmsDb(filePath);
-    if (ms && ms.sideDb > -65) {
-      // Compensate for the -2dB Side vocal-pocket EQ + gentle sidechain dip so final Side/Mid lands cleanly at ~0.32 (StereoCorr ~ +0.80)
-      const desiredSideDb = ms.midDb - 6.6;
-      const boostDb = Math.max(0, Math.min(16.5, desiredSideDb - ms.sideDb));
-      adaptiveSideGain = Math.pow(10, boostDb / 20);
+  let audioSrcPath = filePath;
+
+  try {
+    if (hasNarration && options.narrationPath) {
+      const mainPcm = decodeStereoPcm48k(filePath);
+      const narrPcm = decodeStereoPcm48k(options.narrationPath);
+      const n = mainPcm.left.length;
+
+      // Construct exact-length narration mono key (zero-padded if narration is shorter than video!)
+      const vMono = new Float32Array(n);
+      const copyN = Math.min(n, narrPcm.left.length);
+      for (let i = 0; i < copyN; i++) {
+        vMono[i] = 0.5 * (narrPcm.left[i] + narrPcm.right[i]);
+      }
+
+      const mid = new Float32Array(n);
+      const sideRaw = new Float32Array(n);
+      let midSq = 0;
+      for (let i = 0; i < n; i++) {
+        mid[i] = 0.5 * (mainPcm.left[i] + mainPcm.right[i]);
+        sideRaw[i] = 0.5 * (mainPcm.left[i] - mainPcm.right[i]);
+        midSq += mid[i] * mid[i];
+      }
+
+      // 1. Lock <135 Hz Side to zero (100% pure mono bass, phase-untouched center voice!)
+      const sideHi = zeroPhaseLR4(sideRaw, "highpass", 135, SR);
+      let sideSq = 0;
+      for (let i = 0; i < n; i++) sideSq += sideHi[i] * sideHi[i];
+
+      const midDb = 10 * Math.log10(midSq / Math.max(1, n) + 1e-14);
+      const sideDb = 10 * Math.log10(sideSq / Math.max(1, n) + 1e-14);
+      let sideBoostDb = 0;
+      if (sideDb > -65) {
+        const desiredSideDb = midDb - 11.5;
+        sideBoostDb = Math.max(0, Math.min(MAX_VOICED_SIDE_BOOST_DB, desiredSideDb - sideDb));
+      }
+      const sideGain = Math.pow(10, sideBoostDb / 20);
+
+      // 2. Zero-phase 4th-order Linkwitz-Riley 240-3400Hz -4.5 dB vocal pocket on Side channel!
+      const pocketGain = computeSpeechPocketGain(vMono, SR, 4.5);
+      const sidePocketed = applyLR4VocalPocketMono(sideHi, pocketGain, SR);
+
+      const outL = new Float32Array(n);
+      const outR = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const s = sidePocketed[i] * sideGain;
+        outL[i] = mid[i] + s;
+        outR[i] = mid[i] - s;
+      }
+
+      writeStereoWav16(tmpPreWav, outL, outR, SR);
+      audioSrcPath = tmpPreWav;
     }
+
+    const condChain = buildSingleStreamGlueFilter(hasNarration);
+
+    // PASS 1: Single-input loudnorm scan (100% deadlock-free!)
+    const p1 = spawnSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-i",
+        audioSrcPath,
+        "-vn",
+        "-af",
+        `${condChain},loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:print_format=json`,
+        "-f",
+        "null",
+        "-",
+      ],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    );
+    if (p1.status !== 0) {
+      throw new Error(`Studio Master Pass 1 failed:\n${p1.stderr}`);
+    }
+
+    const measured = parseLoudnormJson(p1.stderr ?? "");
+    const pass2Loudnorm = measured
+      ? `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
+      : `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}`;
+
+    // PASS 2: Stream-copy video from filePath + single-stream linear loudnorm audio from audioSrcPath!
+    const audioInputArgs = audioSrcPath === filePath ? [] : ["-i", audioSrcPath];
+    const audioMap = audioSrcPath === filePath ? "0:a:0" : "1:a:0";
+
+    const p2 = spawnSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-i",
+        filePath,
+        ...audioInputArgs,
+        "-map",
+        "0:v:0",
+        "-map",
+        audioMap,
+        "-c:v",
+        "copy",
+        "-af",
+        `${condChain},${pass2Loudnorm},alimiter=limit=0.851:attack=2:release=45:level=disabled`,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "aac",
+        "-b:a",
+        audioBitrate,
+        "-movflags",
+        "+faststart",
+        tmpPath,
+      ],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    );
+
+    if (p2.status !== 0 || !fs.existsSync(tmpPath)) {
+      fs.rmSync(tmpPath, { force: true });
+      throw new Error(`Studio Master Pass 2 failed:\n${p2.stderr}`);
+    }
+
+    fs.renameSync(tmpPath, filePath);
+    return measureAudioTelemetry(filePath);
+  } finally {
+    fs.rmSync(tmpPreWav, { force: true });
   }
-
-  const condGraph = buildMasterConditioningGraph("0:a", "cond", hasNarration, adaptiveSideGain);
-
-  // In Hybrid Voiced Mode with narrationPath: apply subtle frequency-selective sidechain vocal-pocket breathing
-  // on the Side channel's midrange ONLY (carving 240-3400Hz pocket under active voice while keeping lush wide halo!)
-  let prePassGraph = condGraph;
-  let prePassOut = "cond";
-  const extraInputs: string[] = [];
-
-  if (hasNarration && options.narrationPath) {
-    extraInputs.push("-i", options.narrationPath);
-    prePassGraph =
-      `${condGraph};` +
-      `[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=180,lowpass=f=3600[vkey];` +
-      `[cond]asplit=2[c_m_in][c_s_in];` +
-      `[c_m_in]pan=mono|c0=0.5*c0+0.5*c1[c_mid];` +
-      `[c_s_in]pan=mono|c0=0.5*c0-0.5*c1[c_side_raw];` +
-      // Gentle sidechain vocal-pocket breathing on stereo Side channel (~ -1.8dB pocket during speech, zero collapse!)
-      `[c_side_raw][vkey]sidechaincompress=threshold=0.06:ratio=1.35:attack=14:release=185:knee=4:makeup=1.0[c_side_duck];` +
-      `[c_mid][c_side_duck]amerge=inputs=2,pan=stereo|c0=c0+c1|c1=c0-c1[voiced_bus]`;
-    prePassOut = "voiced_bus";
-  }
-
-  // PASS 1: Measure conditioned bus accurately via loudnorm print_format=json
-  const pass1Filter = `${prePassGraph};[${prePassOut}]loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:print_format=json[scan]`;
-  const p1 = spawnSync(
-    "ffmpeg",
-    ["-y", "-hide_banner", "-i", filePath, ...extraInputs, "-filter_complex", pass1Filter, "-map", "[scan]", "-f", "null", "-"],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
-  );
-
-  if (p1.status !== 0) {
-    throw new Error(`Studio Master Pass 1 failed:\n${p1.stderr}`);
-  }
-
-  const measured = parseLoudnormJson(p1.stderr ?? "");
-  const pass2Loudnorm = measured
-    ? `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
-    : `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}`;
-
-  // PASS 2: Exact linear=true gain + transparent -1.4 dBTP limiter + clean single-pass 48kHz 256k AAC mux
-  const pass2Filter = `${prePassGraph};[${prePassOut}]${pass2Loudnorm},alimiter=limit=0.851:attack=2:release=45:level=disabled[master]`;
-  const p2 = spawnSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-hide_banner",
-      "-i",
-      filePath,
-      ...extraInputs,
-      "-filter_complex",
-      pass2Filter,
-      "-map",
-      "0:v:0",
-      "-map",
-      "[master]",
-      "-c:v",
-      "copy",
-      "-ar",
-      "48000",
-      "-ac",
-      "2",
-      "-c:a",
-      "aac",
-      "-b:a",
-      audioBitrate,
-      "-movflags",
-      "+faststart",
-      tmpPath,
-    ],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
-  );
-
-  if (p2.status !== 0 || !fs.existsSync(tmpPath)) {
-    fs.rmSync(tmpPath, { force: true });
-    throw new Error(`Studio Master Pass 2 failed:\n${p2.stderr}`);
-  }
-
-  fs.renameSync(tmpPath, filePath);
-  return measureAudioTelemetry(filePath);
 }
 
 /**
- * Standalone multi-bus stem mixer (narration + sfxBus + bgm -> Linkwitz-Riley 4th-order phase-flat
- * 240–3400Hz split-band sidechain vocal pocket + 2-pass linear -14 LUFS / -1.4 dBTP master WAV).
+ * Standalone multi-bus stem mixer (narration + sfxBus + bgm -> calibrated -14.0 LUFS voice vs
+ * -27..-30 LUFS BGM + pure-TS zero-phase 4th-order Linkwitz-Riley 240-3400Hz -4.5 dB vocal pocket
+ * on the separate BGM bus + <= +3.0 dB Side cap + single-input 2-pass linear -14 LUFS / -1.4 dBTP WAV).
+ * 100% immune to FFmpeg `acrossover + sidechaincompress + amix` deadlocks!
  */
 export function masterSeparateBusesToWav(
   inputs: { bgmPath: string; narrationPath?: string; sfxBusPath?: string },
   outWavPath: string,
-  options: { targetLufs?: number; truePeakDb?: number; lra?: number; bgmDb?: number } = {}
+  options: {
+    targetLufs?: number;
+    truePeakDb?: number;
+    lra?: number;
+    bgmDb?: number;
+    /** Target BGM integrated LUFS under narration (clamped to -30..-27 LUFS; default -28.0 LUFS). */
+    bgmTargetLufs?: number;
+    /** Optional SFX bus gain trim in dB. */
+    sfxDb?: number;
+  } = {}
 ): Ebur128Report {
   const targetLufs = options.targetLufs ?? -14.0;
   const truePeakDb = options.truePeakDb ?? -1.4;
   const lra = options.lra ?? 8.0;
-  const bgmDb = options.bgmDb ?? (inputs.narrationPath ? -9.5 : 0.0);
 
-  const ffInputs: string[] = ["-i", inputs.bgmPath];
-  let idx = 1;
-  const vIdx = inputs.narrationPath && fs.existsSync(inputs.narrationPath) ? idx++ : -1;
-  if (vIdx >= 0) ffInputs.push("-i", inputs.narrationPath!);
-  const sIdx = inputs.sfxBusPath && fs.existsSync(inputs.sfxBusPath) ? idx++ : -1;
-  if (sIdx >= 0) ffInputs.push("-i", inputs.sfxBusPath!);
+  const hasNarration = Boolean(inputs.narrationPath && fs.existsSync(inputs.narrationPath));
+  const hasSfx = Boolean(inputs.sfxBusPath && fs.existsSync(inputs.sfxBusPath));
 
-  const chains: string[] = [
-    `[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${bgmDb.toFixed(1)}dB[bgm0]`,
-  ];
-  let curBgm = "bgm0";
-  const mixInputs: string[] = [];
+  const bgmPcm = decodeStereoPcm48k(inputs.bgmPath);
+  const voicePcm = hasNarration ? decodeStereoPcm48k(inputs.narrationPath!) : null;
+  const sfxPcm = hasSfx ? decodeStereoPcm48k(inputs.sfxBusPath!) : null;
 
-  if (vIdx >= 0) {
-    // True phase-coherent 4th-order Linkwitz-Riley split-band 240–3400Hz vocal pocket on BGM!
-    chains.push(
-      `[${vIdx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[v_mix][v_key]`,
-      `[${curBgm}]acrossover=split=240 3400:order=4th[bl_out][bm_in][bh_out]`,
-      `[bm_in][v_key]sidechaincompress=threshold=0.03:ratio=4.0:attack=12:release=190:knee=3:makeup=1.0[bm_duck]`,
-      `[bl_out][bm_duck][bh_out]amix=inputs=3:normalize=0:dropout_transition=0[bgm_vp]`
-    );
-    curBgm = "bgm_vp";
-    mixInputs.push("[v_mix]");
-  }
-
-  if (sIdx >= 0) {
-    chains.push(
-      `[${sIdx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[s_mix][s_key]`,
-      `[${curBgm}][s_key]sidechaincompress=threshold=0.05:ratio=3.5:attack=6:release=165:knee=3:makeup=1.0[bgm_sd]`
-    );
-    curBgm = "bgm_sd";
-    mixInputs.push("[s_mix]");
-  }
-
-  mixInputs.push(`[${curBgm}]`);
-  const preSum =
-    mixInputs.length > 1
-      ? `${chains.join(";")};${mixInputs.join("")}amix=inputs=${mixInputs.length}:normalize=0:dropout_transition=0[rawsum]`
-      : `${chains.join(";")};[${curBgm}]anull[rawsum]`;
-
-  const cond = buildMasterConditioningGraph("rawsum", "cond", vIdx >= 0);
-
-  const p1 = spawnSync(
-    "ffmpeg",
-    ["-y", "-hide_banner", ...ffInputs, "-filter_complex", `${preSum};${cond};[cond]loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:print_format=json[scan]`, "-map", "[scan]", "-f", "null", "-"],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+  const n = Math.max(
+    bgmPcm.left.length,
+    voicePcm ? voicePcm.left.length : 0,
+    sfxPcm ? sfxPcm.left.length : 0
   );
-  if (p1.status !== 0) {
-    throw new Error(`Multi-bus stem master Pass 1 failed:\n${p1.stderr}`);
+
+  // Calibrate exact Voice (-14.0 LUFS) vs BGM (-27..-30 LUFS, -13..-16 dB clarity gap) via EBU R128
+  let voiceTrimDb = 0.0;
+  let bgmTrimDb = options.bgmDb ?? (hasNarration ? -14.0 : 0.0);
+
+  if (hasNarration) {
+    const voiceTel = measureAudioTelemetry(inputs.narrationPath!);
+    const bgmTel = measureAudioTelemetry(inputs.bgmPath);
+    if (voiceTel.integratedLufs !== null && Number.isFinite(voiceTel.integratedLufs)) {
+      voiceTrimDb = Math.max(-18.0, Math.min(18.0, targetLufs - voiceTel.integratedLufs));
+    }
+    if (options.bgmDb === undefined) {
+      const clampedBgmTarget = Math.max(
+        VOICED_BGM_MIN_LUFS,
+        Math.min(VOICED_BGM_MAX_LUFS, options.bgmTargetLufs ?? VOICED_BGM_DEFAULT_LUFS)
+      );
+      if (bgmTel.integratedLufs !== null && Number.isFinite(bgmTel.integratedLufs)) {
+        // Compensate ~+1.2 dB for the -4.5 dB speech-band vocal pocket so integrated BGM lands right on target!
+        bgmTrimDb = Math.max(-36.0, Math.min(12.0, clampedBgmTarget + 1.2 - bgmTel.integratedLufs));
+      } else {
+        bgmTrimDb = clampedBgmTarget - targetLufs;
+      }
+    }
   }
-  const measured = parseLoudnormJson(p1.stderr ?? "");
-  const ln = measured
-    ? `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
-    : `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}`;
+
+  const bgmGainLin = Math.pow(10, bgmTrimDb / 20);
+  const voiceGainLin = Math.pow(10, voiceTrimDb / 20);
+  const sfxGainLin = Math.pow(10, (options.sfxDb ?? (hasNarration ? -4.5 : 0.0)) / 20);
+
+  // Prepare exact-length BGM channels
+  let bgmL = new Float32Array(n);
+  let bgmR = new Float32Array(n);
+  const bgmLen = Math.max(1, bgmPcm.left.length);
+  for (let i = 0; i < n; i++) {
+    bgmL[i] = bgmPcm.left[i % bgmLen] * bgmGainLin;
+    bgmR[i] = bgmPcm.right[i % bgmLen] * bgmGainLin;
+  }
+
+  // Exact zero-phase 4th-order Linkwitz-Riley 240-3400Hz -4.5 dB vocal pocket on separate BGM bus!
+  const voiceL = new Float32Array(n);
+  const voiceR = new Float32Array(n);
+  if (voicePcm) {
+    const vMono = new Float32Array(n);
+    const vLen = Math.min(n, voicePcm.left.length);
+    for (let i = 0; i < vLen; i++) {
+      voiceL[i] = voicePcm.left[i] * voiceGainLin;
+      voiceR[i] = voicePcm.right[i] * voiceGainLin;
+      vMono[i] = 0.5 * (voiceL[i] + voiceR[i]);
+    }
+    const pocketGain = computeSpeechPocketGain(vMono, SR, 4.5);
+    bgmL.set(applyLR4VocalPocketMono(bgmL, pocketGain, SR));
+    bgmR.set(applyLR4VocalPocketMono(bgmR, pocketGain, SR));
+  }
+
+  // Gentle transient BGM ducking around heavy SFX hits if sfxBus is present
+  const sfxL = new Float32Array(n);
+  const sfxR = new Float32Array(n);
+  if (sfxPcm) {
+    const sMono = new Float32Array(n);
+    const sLen = Math.min(n, sfxPcm.left.length);
+    for (let i = 0; i < sLen; i++) {
+      sfxL[i] = sfxPcm.left[i] * sfxGainLin;
+      sfxR[i] = sfxPcm.right[i] * sfxGainLin;
+      sMono[i] = 0.5 * (sfxL[i] + sfxR[i]);
+    }
+    const sfxDuck = computeSpeechPocketGain(sMono, SR, 3.0, -24.0, 6, 165);
+    for (let i = 0; i < n; i++) {
+      bgmL[i] *= sfxDuck[i];
+      bgmR[i] *= sfxDuck[i];
+    }
+  }
+
+  // Sum all buses + <135 Hz pure mono-bass + <= +3.0 dB Side cap!
+  const mid = new Float32Array(n);
+  const sideRaw = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = bgmL[i] + voiceL[i] + sfxL[i];
+    const r = bgmR[i] + voiceR[i] + sfxR[i];
+    mid[i] = 0.5 * (l + r);
+    sideRaw[i] = 0.5 * (l - r);
+  }
+  const sideHi = zeroPhaseLR4(sideRaw, "highpass", 135, SR);
+  const sideGain = hasNarration ? Math.pow(10, 3.0 / 20) : 1.06; // +3.0 dB <= +3.5 dB hard cap!
+
+  const outL = new Float32Array(n);
+  const outR = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = sideHi[i] * sideGain;
+    outL[i] = mid[i] + s;
+    outR[i] = mid[i] - s;
+  }
 
   fs.mkdirSync(path.dirname(outWavPath), { recursive: true });
-  const p2 = spawnSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-hide_banner",
-      ...ffInputs,
-      "-filter_complex",
-      `${preSum};${cond};[cond]${ln},alimiter=limit=0.851:attack=2:release=45:level=disabled[out]`,
-      "-map",
-      "[out]",
-      "-ar",
-      "48000",
-      "-ac",
-      "2",
-      "-c:a",
-      "pcm_s16le",
-      outWavPath,
-    ],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
-  );
-  if (p2.status !== 0 || !fs.existsSync(outWavPath)) {
-    throw new Error(`Multi-bus stem master Pass 2 failed:\n${p2.stderr}`);
+  const preWav = `${outWavPath}.pre-ln.wav`;
+  writeStereoWav16(preWav, outL, outR, SR);
+
+  try {
+    const condChain = buildSingleStreamGlueFilter(hasNarration);
+    const p1 = spawnSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-i",
+        preWav,
+        "-af",
+        `${condChain},loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:print_format=json`,
+        "-f",
+        "null",
+        "-",
+      ],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    );
+    if (p1.status !== 0) {
+      throw new Error(`Multi-bus stem master Pass 1 failed:\n${p1.stderr}`);
+    }
+    const measured = parseLoudnormJson(p1.stderr ?? "");
+    const ln = measured
+      ? `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}:linear=true`
+      : `loudnorm=I=${targetLufs}:TP=${truePeakDb}:LRA=${lra}`;
+
+    const p2 = spawnSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-i",
+        preWav,
+        "-af",
+        `${condChain},${ln},alimiter=limit=0.851:attack=2:release=45:level=disabled`,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        outWavPath,
+      ],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+    );
+    if (p2.status !== 0 || !fs.existsSync(outWavPath)) {
+      throw new Error(`Multi-bus stem master Pass 2 failed:\n${p2.stderr}`);
+    }
+    return measureAudioTelemetry(outWavPath);
+  } finally {
+    fs.rmSync(preWav, { force: true });
   }
-  return measureAudioTelemetry(outWavPath);
 }

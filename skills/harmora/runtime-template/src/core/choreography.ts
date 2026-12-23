@@ -33,6 +33,65 @@ export function xToStereoPan(x: number, canvasWidth: number): number {
 }
 
 // ============================================================================
+// 5x ROUND-ROBIN FOLEY HELPERS & WHISPER-RESTRAINED STUDIO GAINS
+// ============================================================================
+
+/**
+ * Whisper-restrained default linear gains calibrated for Harmora's Disney / Apple-Keynote
+ * mix discipline: whooshes stay silk-quiet (`6–10 dB` under BGM, never foghorns!),
+ * bone-dry 5× round-robin keystrokes & haptic ticks stay crisp (`5–8 dB` under BGM).
+ */
+export const WHISPER_GAIN_DEFAULTS = {
+  whooshSilk: 0.08,
+  whooshFast: 0.075,
+  whooshDeep: 0.085,
+  breathSwell: 0.08,
+  keyThock: 0.13,
+  crownTick: 0.105,
+  glassClick: 0.15,
+  toggle: 0.15,
+  bubblePop: 0.115,
+  chimeConfirm: 0.095,
+  snapMagnetic: 0.15,
+  subVelvet: 0.09,
+  paperGlide: 0.095,
+  /** Hard ceiling for any automated choreography whoosh so air never blasts over BGM/voice. */
+  maxWhooshGain: 0.13,
+} as const;
+
+function nonRepeatingTake(index: number, count: number): number {
+  const safeIdx = Math.max(0, Math.floor(index));
+  const cycle = Math.floor(safeIdx / count);
+  // Shift stride per cycle so boundary taps never repeat the previous sample
+  return ((safeIdx + cycle * 2) % count) + 1;
+}
+
+/** 5× round-robin bone-dry lubed PBT keystroke (`vault/mh-key-thock-1..5`). */
+export function mhKeyThockSound(index: number): string {
+  return `vault/mh-key-thock-${nonRepeatingTake(index, 5)}`;
+}
+
+/** 5× round-robin Apple Watch haptic crown detent tick (`vault/mh-tick-crown-1..5`). */
+export function mhCrownTickSound(index: number): string {
+  return `vault/mh-tick-crown-${nonRepeatingTake(index, 5)}`;
+}
+
+/** 3× round-robin organic bubble pop (`vault/mh-pop-bubble-1..3`). */
+export function mhBubblePopSound(index: number): string {
+  return `vault/mh-pop-bubble-${nonRepeatingTake(index, 3)}`;
+}
+
+/** 3× round-robin crisp Liquid Glass tap (`vault/mh-click-glass-1..3`). */
+export function mhGlassClickSound(index: number): string {
+  return `vault/mh-click-glass-${nonRepeatingTake(index, 3)}`;
+}
+
+/** 3× round-robin warm wooden tap (`vault/mh-click-wood-1..3`). */
+export function mhWoodClickSound(index: number): string {
+  return `vault/mh-click-wood-${nonRepeatingTake(index, 3)}`;
+}
+
+// ============================================================================
 // UNIFIED AUDIO-VISUAL CHOREOGRAPHY CONTRACT
 // ============================================================================
 
@@ -48,7 +107,9 @@ export type ChoreographyKind =
   | "cameraGlide"
   | "metricRoll"
   | "headlineReveal"
-  | "focusShift";
+  | "focusShift"
+  | "filamentImpact"
+  | "zTunnel";
 
 export type CueTimeAnchor =
   | { frame: number }
@@ -127,6 +188,13 @@ export interface CompileChoreographyOptions {
   autoPan?: boolean;
   /** Global toggle for musical key-locking & scale-degree hints (ON by default). */
   keyLock?: boolean;
+  /**
+   * Vault foley pack:
+   * - `"mh"` (default): Soren's rebuilt physical foley with 5× round-robin `mh-key-thock-1..5`
+   *   & `mh-tick-crown-1..5` + flat whisper-silk air sweeps.
+   * - `"classic"`: Legacy `vault/key-type`, `vault/ui-click`, `vault/whoosh-air`.
+   */
+  vaultPack?: "mh" | "classic";
 }
 
 interface ResolvedCueInternal {
@@ -176,6 +244,8 @@ const KIND_DEFAULTS: Record<
   metricRoll: { durSec: 0.85, curve: "silkOut", apexRatio: 0.84 },
   headlineReveal: { durSec: 0.48, curve: "silkOut", apexRatio: 0.14 },
   focusShift: { durSec: 0.5, curve: "editorialCalm", apexRatio: 0.32 },
+  filamentImpact: { durSec: 0.36, curve: "whipSilk", apexRatio: 1.0 },
+  zTunnel: { durSec: 0.72, curve: "velvetInOut", apexRatio: 0.52 },
 };
 
 // Pentatonic-friendly diatonic degree progression (Root, 2nd, 3rd, 5th, 6th, Octave)
@@ -267,7 +337,8 @@ function derivePanFields(
  * ONE declarative `ChoreographyCue[]` (anchored to voiced `TimingData` words OR voiceless
  * `BeatMapLike` / `BeatGrid` bars & beats) drives:
  * 1. Silky 60fps visual motion (`eval`, `evalItem`)
- * 2. Apex-aligned `SfxCue[]` with **auto-derived stereo pan (`-0.65..+0.65`)** & **key-locked scale degrees** (ON by default)
+ * 2. Apex-aligned, whisper-restrained `SfxCue[]` with **5× round-robin `mh-key-thock-1..5` & `mh-tick-crown-1..5`**,
+ *    auto-derived stereo pan (`-0.65..+0.65`), and key-locked scale degrees
  * 3. Synchronized camera micro-pulses & ambient light blooms
  */
 export function compileChoreography(
@@ -282,12 +353,18 @@ export function compileChoreography(
     normalizeMusicalKey("C major")!;
   const globalAutoPan = options.autoPan ?? true;
   const globalKeyLock = options.keyLock ?? true;
+  const useMh = (options.vaultPack ?? "mh") === "mh";
 
   const resolvedMap = new Map<string, ResolvedCueInternal>();
   const frames: Record<string, number> = {};
   const sfxCues: SfxCue[] = [];
   const cameraPulses: number[] = [];
   const lightPulses: LightPulseEvent[] = [];
+
+  let keyCounter = 0;
+  let crownCounter = 0;
+  let clickCounter = 0;
+  let popCounter = 0;
 
   cues.forEach((cue, cueIndex) => {
     const def = KIND_DEFAULTS[cue.kind];
@@ -337,9 +414,11 @@ export function compileChoreography(
     const useKeyLock = cue.keyLock ?? globalKeyLock;
     const baseDegree = cue.scaleDegree ?? HARMONIC_DEGREES[cueIndex % 5];
     const panFields = derivePanFields(cue, canvasWidth, globalAutoPan);
-    const gainScale = (profile === "crisp" ? 1.2 : 1.0) * intensity;
+    const gainScale = (profile === "crisp" ? 1.12 : 1.0) * intensity;
+    const clampWhoosh = (g: number) =>
+      Number(Math.min(WHISPER_GAIN_DEFAULTS.maxWhooshGain, g).toFixed(4));
 
-    const rateFor = (degree: number, fallbackRate = 0.94): number =>
+    const rateFor = (degree: number, fallbackRate = 0.96): number =>
       useKeyLock ? pitchRateForKey(musicalKey, degree) : fallbackRate;
 
     const keyFields = (degree: number): Pick<SfxCue, "keyLock" | "scaleDegree"> =>
@@ -366,20 +445,20 @@ export function compileChoreography(
         sfxCues.push(
           {
             hitAtFrame: apexFrame,
-            sound: "vault/whoosh-air",
-            volume: 0.14 * gainScale,
-            playbackRate: 0.92,
+            sound: useMh ? "vault/mh-whoosh-air-fast" : "vault/whoosh-air",
+            volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshFast * gainScale),
+            playbackRate: 0.96,
             fadeInFrames: Math.round(fps * 0.06),
             fadeOutFrames: Math.round(fps * 0.1),
-            duckDuringVoice: 0.32,
+            duckDuringVoice: 0.52,
             ...panFields,
           },
           {
             hitAtFrame: Math.round(startFrame + durationFrames * 0.55),
-            sound: "vault/ui-pop-bubble",
-            volume: 0.13 * gainScale,
-            playbackRate: rateFor(baseDegree, 0.92),
-            duckDuringVoice: 0.35,
+            sound: useMh ? mhBubblePopSound(popCounter++) : "vault/ui-pop-bubble",
+            volume: Number((WHISPER_GAIN_DEFAULTS.bubblePop * gainScale).toFixed(4)),
+            playbackRate: rateFor(baseDegree, 0.95),
+            duckDuringVoice: 0.42,
             ...panFields,
             ...keyFields(baseDegree),
           }
@@ -389,12 +468,12 @@ export function compileChoreography(
       case "cardMorph":
         sfxCues.push({
           hitAtFrame: apexFrame,
-          sound: "vault/whoosh-air",
-          volume: 0.17 * gainScale,
-          playbackRate: 0.9,
+          sound: useMh ? "vault/mh-whoosh-silk" : "vault/whoosh-air",
+          volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshSilk * gainScale),
+          playbackRate: 0.95,
           fadeInFrames: Math.round(fps * 0.08),
           fadeOutFrames: Math.round(fps * 0.12),
-          duckDuringVoice: 0.3,
+          duckDuringVoice: 0.52,
           ...panFields,
         });
         break;
@@ -402,10 +481,10 @@ export function compileChoreography(
       case "cursorClick":
         sfxCues.push({
           hitAtFrame: startFrame,
-          sound: "vault/ui-click",
-          volume: 0.24 * gainScale,
-          playbackRate: rateFor(baseDegree, 0.96),
-          duckDuringVoice: 0.25,
+          sound: useMh ? mhGlassClickSound(clickCounter++) : "vault/ui-click",
+          volume: Number((WHISPER_GAIN_DEFAULTS.glassClick * gainScale).toFixed(4)),
+          playbackRate: rateFor(baseDegree, 0.98),
+          duckDuringVoice: 0.38,
           ...panFields,
           ...keyFields(baseDegree),
         });
@@ -415,19 +494,19 @@ export function compileChoreography(
         sfxCues.push(
           {
             hitAtFrame: startFrame,
-            sound: "vault/ui-toggle-on",
-            volume: 0.22 * gainScale,
-            playbackRate: rateFor(baseDegree, 0.95),
-            duckDuringVoice: 0.28,
+            sound: useMh ? "vault/mh-toggle-on" : "vault/ui-toggle-on",
+            volume: Number((WHISPER_GAIN_DEFAULTS.toggle * gainScale).toFixed(4)),
+            playbackRate: rateFor(baseDegree, 0.97),
+            duckDuringVoice: 0.38,
             ...panFields,
             ...keyFields(baseDegree),
           },
           {
             hitAtFrame: startFrame + Math.max(2, Math.round(fps * 0.05)),
-            sound: "vault/ui-confirm",
-            volume: 0.12 * gainScale,
+            sound: useMh ? "vault/mh-chime-confirm" : "vault/ui-confirm",
+            volume: Number((WHISPER_GAIN_DEFAULTS.chimeConfirm * gainScale).toFixed(4)),
             playbackRate: rateFor(baseDegree + 2, 1.0),
-            duckDuringVoice: 0.32,
+            duckDuringVoice: 0.42,
             ...panFields,
             ...keyFields(baseDegree + 2),
           }
@@ -458,10 +537,10 @@ export function compileChoreography(
 
           sfxCues.push({
             hitAtFrame: itemFrame,
-            sound: "vault/ui-pop-bubble",
-            volume: 0.15 * gainScale,
-            playbackRate: rateFor(itemDeg, 0.94 + i * 0.045),
-            duckDuringVoice: 0.35,
+            sound: useMh ? mhBubblePopSound(popCounter++) : "vault/ui-pop-bubble",
+            volume: Number((WHISPER_GAIN_DEFAULTS.bubblePop * gainScale).toFixed(4)),
+            playbackRate: rateFor(itemDeg, 0.95 + i * 0.035),
+            duckDuringVoice: 0.44,
             ...itemPan,
             ...keyFields(itemDeg),
           });
@@ -474,25 +553,27 @@ export function compileChoreography(
           const angle = (i / Math.max(1, count)) * Math.PI * 2;
           const ringPan: Pick<SfxCue, "pan"> =
             (cue.autoPan ?? globalAutoPan)
-              ? { pan: Number((Math.sin(angle) * 0.36).toFixed(3)) }
+              ? { pan: Number((Math.sin(angle) * 0.34).toFixed(3)) }
               : {};
-          const tickDeg = baseDegree + HARMONIC_DEGREES[i % 5];
+          const pitchJitter = 0.97 + (i / Math.max(1, count)) * 0.08;
           sfxCues.push({
             hitAtFrame: tickFrame,
-            sound: "vault/ui-click",
-            volume: 0.12 * gainScale,
-            playbackRate: rateFor(tickDeg, 1.02),
-            duckDuringVoice: 0.35,
+            sound: useMh ? mhCrownTickSound(crownCounter++) : "vault/ui-click",
+            volume: Number(
+              (WHISPER_GAIN_DEFAULTS.crownTick * gainScale * (0.88 + 0.14 * (i / Math.max(1, count)))).toFixed(4)
+            ),
+            playbackRate: Number(pitchJitter.toFixed(3)),
+            duckDuringVoice: 0.45,
             ...ringPan,
-            ...keyFields(tickDeg),
+            keyLock: false,
           });
         }
         sfxCues.push({
           hitAtFrame: startFrame + durationFrames,
-          sound: "vault/ui-confirm",
-          volume: 0.16 * gainScale,
+          sound: useMh ? "vault/mh-chime-confirm" : "vault/ui-confirm",
+          volume: Number((WHISPER_GAIN_DEFAULTS.chimeConfirm * 1.15 * gainScale).toFixed(4)),
           playbackRate: rateFor(baseDegree + 4, 1.0),
-          duckDuringVoice: 0.3,
+          duckDuringVoice: 0.4,
           ...panFields,
           ...keyFields(baseDegree + 4),
         });
@@ -502,41 +583,43 @@ export function compileChoreography(
         sfxCues.push(
           {
             hitAtFrame: apexFrame,
-            sound: "vault/whoosh-air",
-            volume: 0.19 * gainScale,
-            playbackRate: 0.9,
+            sound: useMh ? "vault/mh-whoosh-silk" : "vault/whoosh-air",
+            volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshSilk * 1.1 * gainScale),
+            playbackRate: 0.94,
             fadeInFrames: Math.round(fps * 0.1),
             fadeOutFrames: Math.round(fps * 0.08),
-            duckDuringVoice: 0.28,
+            duckDuringVoice: 0.5,
             ...panFields,
           },
           {
             hitAtFrame: apexFrame,
-            sound: "vault/ui-pop",
-            volume: 0.2 * gainScale,
-            playbackRate: rateFor(baseDegree + 2, 0.96),
-            duckDuringVoice: 0.25,
+            sound: useMh ? "vault/mh-snap-magnetic" : "vault/ui-pop",
+            volume: Number((WHISPER_GAIN_DEFAULTS.snapMagnetic * gainScale).toFixed(4)),
+            playbackRate: 1.0,
+            duckDuringVoice: 0.36,
             ...panFields,
-            ...keyFields(baseDegree + 2),
           }
         );
         break;
 
       case "typingBurst":
         for (let i = 0; i < count; i++) {
-          const jitter = ((i * 37) % 11) / 100 - 0.05;
+          const jitter = (((i * 37) % 11) - 5) * 0.006; // subtle organic +/-3% pitch humanization
           const keyFrame = Math.round(startFrame + (i / Math.max(1, count)) * durationFrames);
           const keyPan: Pick<SfxCue, "pan"> =
             (cue.autoPan ?? globalAutoPan)
-              ? { pan: Number((((i % 5) - 2) * 0.08).toFixed(3)) }
+              ? { pan: Number((((i % 5) - 2) * 0.075).toFixed(3)) }
               : {};
           sfxCues.push({
             hitAtFrame: keyFrame,
-            sound: "vault/key-type",
-            volume: 0.16 * gainScale * (0.88 + ((i * 19) % 5) * 0.04),
-            playbackRate: Number((0.96 + jitter).toFixed(3)),
-            duckDuringVoice: 0.35,
+            sound: useMh ? mhKeyThockSound(keyCounter++) : "vault/key-type",
+            volume: Number(
+              (WHISPER_GAIN_DEFAULTS.keyThock * gainScale * (0.86 + ((i * 19) % 5) * 0.045)).toFixed(4)
+            ),
+            playbackRate: Number((0.99 + jitter).toFixed(3)),
+            duckDuringVoice: 0.46,
             ...keyPan,
+            keyLock: false,
           });
         }
         break;
@@ -544,39 +627,38 @@ export function compileChoreography(
       case "cameraGlide":
         sfxCues.push({
           hitAtFrame: apexFrame,
-          sound: "vault/whoosh-deep",
-          volume: 0.14 * gainScale,
-          playbackRate: 0.88,
+          sound: useMh ? "vault/mh-whoosh-velvet-deep" : "vault/whoosh-deep",
+          volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshDeep * gainScale),
+          playbackRate: 0.94,
           fadeInFrames: Math.round(fps * 0.1),
           fadeOutFrames: Math.round(fps * 0.14),
-          duckDuringVoice: 0.35,
+          duckDuringVoice: 0.56,
           ...panFields,
         });
         break;
 
       case "metricRoll": {
-        const ticks = Math.min(6, Math.max(3, count));
+        const ticks = Math.min(7, Math.max(3, count));
         for (let i = 0; i < ticks; i++) {
           const u = Math.pow(i / ticks, 1.45);
           const tFrame = Math.round(startFrame + u * durationFrames * 0.78);
-          const deg = baseDegree + HARMONIC_DEGREES[i % 5];
           sfxCues.push({
             hitAtFrame: tFrame,
-            sound: "vault/key-type",
-            volume: 0.1 * gainScale,
-            playbackRate: rateFor(deg, 1.0),
-            duckDuringVoice: 0.38,
+            sound: useMh ? mhCrownTickSound(crownCounter++) : "vault/key-type",
+            volume: Number((WHISPER_GAIN_DEFAULTS.crownTick * 0.85 * gainScale).toFixed(4)),
+            playbackRate: Number((0.96 + (i / ticks) * 0.08).toFixed(3)),
+            duckDuringVoice: 0.48,
             ...panFields,
-            ...keyFields(deg),
+            keyLock: false,
           });
         }
         sfxCues.push({
           hitAtFrame: apexFrame,
-          sound: "vault/bell-ding",
-          volume: 0.11 * gainScale,
-          playbackRate: rateFor(baseDegree + 4, 0.94),
-          fadeOutFrames: Math.round(fps * 0.2),
-          duckDuringVoice: 0.34,
+          sound: useMh ? "vault/mh-chime-confirm" : "vault/bell-ding",
+          volume: Number((WHISPER_GAIN_DEFAULTS.chimeConfirm * gainScale).toFixed(4)),
+          playbackRate: rateFor(baseDegree + 4, 0.96),
+          fadeOutFrames: Math.round(fps * 0.18),
+          duckDuringVoice: 0.42,
           ...panFields,
           ...keyFields(baseDegree + 4),
         });
@@ -586,11 +668,11 @@ export function compileChoreography(
       case "headlineReveal":
         sfxCues.push({
           hitAtFrame: apexFrame,
-          sound: "vault/paper-flip",
-          volume: 0.12 * gainScale,
-          playbackRate: 0.9,
+          sound: useMh ? "vault/mh-paper-glide" : "vault/paper-flip",
+          volume: Number((WHISPER_GAIN_DEFAULTS.paperGlide * gainScale).toFixed(4)),
+          playbackRate: 0.95,
           fadeOutFrames: Math.round(fps * 0.1),
-          duckDuringVoice: 0.36,
+          duckDuringVoice: 0.48,
           ...panFields,
         });
         break;
@@ -598,14 +680,63 @@ export function compileChoreography(
       case "focusShift":
         sfxCues.push({
           hitAtFrame: apexFrame,
-          sound: "vault/drop-sub",
-          volume: 0.12 * gainScale,
-          playbackRate: 0.86,
-          fadeInFrames: Math.round(fps * 0.12),
-          fadeOutFrames: Math.round(fps * 0.18),
-          duckDuringVoice: 0.4,
+          sound: useMh ? "vault/mh-sub-velvet" : "vault/drop-sub",
+          volume: Number((WHISPER_GAIN_DEFAULTS.subVelvet * gainScale).toFixed(4)),
+          playbackRate: 0.94,
+          fadeInFrames: Math.round(fps * 0.1),
+          fadeOutFrames: Math.round(fps * 0.16),
+          duckDuringVoice: 0.52,
           ...panFields,
         });
+        break;
+
+      case "filamentImpact":
+        sfxCues.push(
+          {
+            hitAtFrame: Math.round(startFrame + durationFrames * 0.48),
+            sound: useMh ? "vault/mh-whoosh-air-fast" : "vault/whoosh-air",
+            volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshFast * 0.92 * gainScale),
+            playbackRate: 1.02,
+            fadeInFrames: Math.round(fps * 0.04),
+            fadeOutFrames: Math.round(fps * 0.08),
+            duckDuringVoice: 0.54,
+            ...panFields,
+          },
+          {
+            hitAtFrame: apexFrame,
+            sound: useMh ? mhGlassClickSound(clickCounter++) : "vault/ui-click",
+            volume: Number((WHISPER_GAIN_DEFAULTS.glassClick * 0.95 * gainScale).toFixed(4)),
+            playbackRate: rateFor(baseDegree + 2, 1.0),
+            duckDuringVoice: 0.4,
+            pan: panFields.panEnd ?? panFields.pan ?? 0,
+            ...keyFields(baseDegree + 2),
+          }
+        );
+        break;
+
+      case "zTunnel":
+        sfxCues.push(
+          {
+            hitAtFrame: apexFrame,
+            sound: useMh ? "vault/mh-whoosh-silk" : "vault/whoosh-deep",
+            volume: clampWhoosh(WHISPER_GAIN_DEFAULTS.whooshSilk * 1.05 * gainScale),
+            playbackRate: 0.92,
+            fadeInFrames: Math.round(fps * 0.12),
+            fadeOutFrames: Math.round(fps * 0.14),
+            duckDuringVoice: 0.56,
+            ...panFields,
+          },
+          {
+            hitAtFrame: Math.round(startFrame + durationFrames * 0.72),
+            sound: useMh ? "vault/mh-sub-velvet" : "vault/drop-sub",
+            volume: Number((WHISPER_GAIN_DEFAULTS.subVelvet * 0.82 * gainScale).toFixed(4)),
+            playbackRate: 0.96,
+            fadeInFrames: Math.round(fps * 0.08),
+            fadeOutFrames: Math.round(fps * 0.14),
+            duckDuringVoice: 0.56,
+            ...panFields,
+          }
+        );
         break;
     }
   });

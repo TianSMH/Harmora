@@ -184,6 +184,97 @@ function filterOpennessAt(frame: number, sweeps?: FilterSweep[]): number {
   return open;
 }
 
+/** Broadcast mix-discipline categories & strict gain trims + hard linear caps (SFX NEVER overpower voice or BGM). */
+export type SfxCategory = "whoosh" | "keystroke" | "impact" | "chime" | "foley" | "default";
+
+export interface SfxCategoryRule {
+  voicedTrimDb: number;
+  voicelessTrimDb: number;
+  voicedCap: number;
+  voicelessCap: number;
+  defaultVoiceDuck: number;
+}
+
+export const SFX_CATEGORY_DISCIPLINE: Record<SfxCategory, SfxCategoryRule> = {
+  // Whooshes & air swells: silk-quiet (-7.5 dB voiced / -5.5 dB voiceless), felt as air, never heard as a horn
+  whoosh: {
+    voicedTrimDb: -7.5,
+    voicelessTrimDb: -5.5,
+    voicedCap: 0.22,
+    voicelessCap: 0.30,
+    defaultVoiceDuck: 0.48,
+  },
+  // Lubed PBT keystrokes, Apple Watch haptic crown ticks, wood/glass clicks & toggles: crisp, 5-8 dB under BGM
+  keystroke: {
+    voicedTrimDb: -4.5,
+    voicelessTrimDb: -2.5,
+    voicedCap: 0.26,
+    voicelessCap: 0.36,
+    defaultVoiceDuck: 0.42,
+  },
+  // Magnetic snaps, velvet subs & impacts: tight low-end cushion without eclipsing voice
+  impact: {
+    voicedTrimDb: -5.5,
+    voicelessTrimDb: -3.0,
+    voicedCap: 0.28,
+    voicelessCap: 0.42,
+    defaultVoiceDuck: 0.38,
+  },
+  // Frosted-glass chimes, marimba/kalimba plucks & organic bubbles: delicate harmonic accents
+  chime: {
+    voicedTrimDb: -5.0,
+    voicelessTrimDb: -2.5,
+    voicedCap: 0.26,
+    voicelessCap: 0.38,
+    defaultVoiceDuck: 0.40,
+  },
+  // Close-mic paper glides, pencil strokes & physical foley textures
+  foley: {
+    voicedTrimDb: -6.0,
+    voicelessTrimDb: -3.5,
+    voicedCap: 0.24,
+    voicelessCap: 0.34,
+    defaultVoiceDuck: 0.45,
+  },
+  default: {
+    voicedTrimDb: -4.5,
+    voicelessTrimDb: -2.0,
+    voicedCap: 0.28,
+    voicelessCap: 0.42,
+    defaultVoiceDuck: 0.36,
+  },
+};
+
+export function classifySfxCategory(sound: string): SfxCategory {
+  const s = sound.toLowerCase();
+  if (/whoosh|swell|riser|sweep|swoosh|air-fast|velvet-deep/.test(s)) return "whoosh";
+  if (/key-thock|key-type|tick-crown|click-wood|click-glass|ui-click|toggle|switch/.test(s)) {
+    return "keystroke";
+  }
+  if (/sub-velvet|sub-drop|drop-sub|impact|snap-magnetic|thud|punch|boom|crash|shatter/.test(s)) {
+    return "impact";
+  }
+  if (/chime|pluck|marimba|kalimba|bell|shimmer|spark|confirm|pop-bubble|ui-pop/.test(s)) {
+    return "chime";
+  }
+  if (/paper|pencil|rewind|shutter|water|footstep|door/.test(s)) return "foley";
+  return "default";
+}
+
+/** Applies per-category broadcast dB trim & enforces a hard linear ceiling so SFX never blast over voice or BGM. */
+export function computeDisciplinedSfxVolume(
+  sound: string,
+  requestedVolume: number,
+  hasNarration: boolean
+): number {
+  const cat = classifySfxCategory(sound);
+  const rule = SFX_CATEGORY_DISCIPLINE[cat];
+  const trimDb = hasNarration ? rule.voicedTrimDb : rule.voicelessTrimDb;
+  const hardCap = hasNarration ? rule.voicedCap : rule.voicelessCap;
+  const trimmed = Math.max(0, requestedVolume) * Math.pow(10, trimDb / 20);
+  return Math.min(hardCap, trimmed);
+}
+
 /** Infers how strongly an SFX hit should transiently duck BGM so impacts cut through cleanly. */
 function inferSfxBgmDuck(sound: string): number {
   const s = sound.toLowerCase();
@@ -191,7 +282,7 @@ function inferSfxBgmDuck(sound: string): number {
     return 0.44;
   }
   if (/whoosh-deep|whoosh-velvet|whoosh-whip|whoosh-silk|riser|swell/.test(s)) {
-    return 0.24;
+    return 0.18;
   }
   if (/chime|pluck|marimba|kalimba|pop|snap-magnetic/.test(s)) {
     return 0.14;
@@ -370,42 +461,51 @@ export const sfxLayer = {
   // Automatically key-locked & spatialized with deterministic round-robin takes!
   // ===========================================================================
   mh: {
-    /** Round-robin buttery wood-switch / Apple keyboard typing burst (`mh-key-thock-1..3`). */
+    /**
+     * 5-take round-robin bone-dry lubed PBT keyboard typing burst (`mh-key-thock-1..5`).
+     * Uses non-adjacent cycle `[1, 4, 2, 5, 3]` for zero machine-gun repetition.
+     */
     typingBurst(
       startFrame: number,
       chars: number,
       stepFrames = 4,
-      volume = 0.34,
-      opts: { panSpread?: number } = {}
+      volume = 0.30,
+      opts: { panSpread?: number; takes?: 3 | 5 } = {}
     ): SfxCue[] {
       const spread = opts.panSpread ?? 0.22;
+      const cycle = opts.takes === 3 ? [1, 2, 3] : [1, 4, 2, 5, 3];
       const cues: SfxCue[] = [];
       for (let i = 0; i < chars; i++) {
-        const take = (i % 3) + 1;
-        const rateJitter = 0.97 + (((i * 29) % 7) - 3) * 0.012;
+        const take = cycle[i % cycle.length];
+        const rateJitter = 0.97 + (((i * 29) % 7) - 3) * 0.011;
         const pan = chars > 1 ? -spread + (i / (chars - 1)) * (spread * 2) : 0;
         cues.push({
           frame: Math.max(0, startFrame + i * stepFrames),
           sound: `vault/mh-key-thock-${take}`,
-          volume: volume * (0.86 + ((i * 17) % 5) * 0.05),
+          volume: volume * (0.88 + ((i * 17) % 5) * 0.045),
           playbackRate: Number(rateJitter.toFixed(3)),
           pan: Number(pan.toFixed(2)),
-          duckDuringVoice: 0.3,
+          duckDuringVoice: 0.42,
         });
       }
       return cues;
     },
 
-    /** Apple Watch Digital Crown radial haptic detent ticks (`mh-tick-crown-1..3`). */
+    /**
+     * 5-take round-robin Apple Watch Digital Crown radial haptic detent ticks (`mh-tick-crown-1..5`).
+     * Uses non-adjacent cycle `[1, 4, 2, 5, 3]` for organic mechanical micro-variation.
+     */
     crownTicks(
       startFrame: number,
       count: number,
       stepFrames = 3,
-      volume = 0.32
+      volume = 0.28,
+      opts: { takes?: 3 | 5 } = {}
     ): SfxCue[] {
+      const cycle = opts.takes === 3 ? [1, 2, 3] : [1, 4, 2, 5, 3];
       const cues: SfxCue[] = [];
       for (let i = 0; i < count; i++) {
-        const take = (i % 3) + 1;
+        const take = cycle[i % cycle.length];
         const angle = (i / Math.max(1, count - 1)) * Math.PI * 2;
         cues.push({
           frame: Math.max(0, startFrame + i * stepFrames),
@@ -413,6 +513,7 @@ export const sfxLayer = {
           volume: volume * (0.88 + 0.14 * (i / Math.max(1, count))),
           playbackRate: Number((0.96 + (i / Math.max(1, count)) * 0.12).toFixed(3)),
           pan: Number((Math.sin(angle) * 0.42).toFixed(2)),
+          duckDuringVoice: 0.40,
         });
       }
       return cues;
@@ -614,9 +715,9 @@ export const AudioMix = ({
   narrationSrc,
   sfxCues = [],
   bgm = true,
-  bgmVolume = 0.14,
-  bgmDuckAmount = 0.56,
-  sfxBgmDuckAmount = 0.34,
+  bgmVolume,
+  bgmDuckAmount = 0.62,
+  sfxBgmDuckAmount = 0.30,
   narrationVolume = 1.0,
   moodSegments,
   bgmMeta,
@@ -638,6 +739,8 @@ export const AudioMix = ({
   const crossfadeFrames = Math.round(fps * 0.8);
 
   const hasNarration = timing.provider !== "silent" && narrationSrc !== "";
+  // Broadcast mix discipline: default voiced bgmVolume = 0.22 & bgmDuckAmount = 0.62 -> -27..-30 LUFS under -14 LUFS voice!
+  const effectiveBgmVolume = bgmVolume ?? (hasNarration ? 0.22 : 0.72);
   const clampedDuck = Math.max(0, Math.min(0.85, bgmDuckAmount));
   const clampedSfxDuck = Math.max(0, Math.min(0.75, sfxBgmDuckAmount));
 
@@ -739,7 +842,7 @@ export const AudioMix = ({
     const combinedDuck = 1 - (1 - voiceDuck) * (1 - sfxDuck);
     const vacuumMult = silenceVacuumGainAt(frame, fps, silenceVacuums);
 
-    return Math.max(0, bgmVolume * (1 - combinedDuck) * vacuumMult * fadeIn * fadeOut);
+    return Math.max(0, effectiveBgmVolume * (1 - combinedDuck) * vacuumMult * fadeIn * fadeOut);
   };
 
   const hasFilterSweeps = Array.isArray(filterSweeps) && filterSweeps.length > 0;
@@ -765,10 +868,18 @@ export const AudioMix = ({
 
       {resolvedCues.map(({ cue, idx, rate, startFrame, trimBefore }) => {
         const clipFrames = Math.max(2, Math.round(cue.durationInFrames ?? defaultSfxFrames));
-        const baseVol = Math.max(0, Math.min(0.9, cue.volume ?? 0.28));
+        const category = classifySfxCategory(cue.sound);
+        const baseVol = computeDisciplinedSfxVolume(
+          cue.sound,
+          cue.volume ?? 0.28,
+          hasNarration
+        );
         const fadeIn = Math.max(0, Math.round(cue.fadeInFrames ?? 0));
         const fadeOut = Math.max(0, Math.round(cue.fadeOutFrames ?? 0));
-        const voiceDuck = Math.max(0, Math.min(0.8, cue.duckDuringVoice ?? 0.26));
+        const voiceDuck = Math.max(
+          0,
+          Math.min(0.8, cue.duckDuringVoice ?? SFX_CATEGORY_DISCIPLINE[category].defaultVoiceDuck)
+        );
 
         const needsDynamicVolume = fadeIn > 0 || fadeOut > 0 || (voiceDuck > 0 && hasNarration);
 
