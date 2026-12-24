@@ -40,7 +40,7 @@ It exists because surprise wears out. A trick that floored them last time is a h
 
 ## 2. Find the live wire
 
-Don't think about style yet. Read the brief several times and work out what is actually alive in it:
+Don't pick a style yet, but if a picture turns up uninvited, note it down: it may know something. Read the brief several times and work out what is actually alive in it:
 
 - What is it about, underneath what it says? A script about lying may really be about who we get to lie to.
 - Which moment, line or word would you keep if everything else burned?
@@ -69,7 +69,7 @@ A burned idea can come back, but only by beating the strangers you find next, an
 
 ## 4. Go looking
 
-Now range widely. Aim for a dozen or more rough ideas that differ in *what they are*, a line each. Bad ones are welcome, because they are often one step from the good one.
+Now range widely. Aim for a dozen or more rough ideas that differ in *what they are*, a line each, and end each line with what you see when you shut your eyes: the material, the light, how it moves. People don't have ideas and then decorate them; the picture arrives with the idea. If no picture comes, the idea isn't one yet. Bad ones are welcome, because they are often one step from the good one.
 
 Two things help when your ideas start sounding alike:
 
@@ -94,7 +94,24 @@ Put your two or three favourites through this:
 
 Pick one and commit completely. Averaging two ideas gives you neither.
 
-## 6. Build it so it pays off
+## 6. See it before you build it
+
+You own the look as much as the idea. Before building, direct the film in your head and make these choices on purpose, each because the rule asks for it:
+
+- **Medium.** Everything is open: flat 2D motion graphics, kinetic type, hand-drawn cel, realistic or stylised 3D, real footage, photo collage, pixel art, data drawn as a world, or two of them colliding. Name the medium only *this* idea could want, and say why in one sentence. If the sentence would fit another idea, choose again.
+- **Light and colour.** Where the light comes from, how dark the darks go, the colour people will remember, and when it changes.
+- **Camera.** How it behaves: does it chase, fall, hover, get lost, refuse to move? Stillness is allowed as a decision, never as what was left over.
+- **Motion.** How things move here, and what no other film's things do.
+- **Energy.** Draw the curve. Where is it loudest, fastest and fullest, and where does it hold its breath?
+- **Three frames.** Describe the opening, the peak and the last image so clearly that a stranger could sketch them. The peak should be something you'd stop scrolling for with the sound off.
+
+Then check it against the sketchbook. If medium, palette, camera and pace would sit comfortably beside your last piece, you're repeating yourself, however new the idea is. Change at least three of the four. A look you're comfortable making is the visual version of your first five ideas.
+
+**Watch for the narrated slide.** A palette is not a vision. The commonest way a good idea dies is small neat drawings on an empty background, appearing one at a time as the narrator names them, with labels. If the script says a four-hundred-ton turbine slows down, we should be standing beside it feeling it drag, not looking at an icon of a wheel. Show the thing happening, at its real size, from somewhere interesting. Minimal is a fine choice when the emptiness itself means something.
+
+**Prove it moves.** Make the peak frame, then a rough few seconds of it moving, before building the rest. Shrink the frame to thumbnail size and drain it to grey: if it goes flat, pale or empty, fix the light, the contrast and the depth now. Try the version that's too much, then step back only as far as the idea needs.
+
+## 7. Build it so it pays off
 
 - **Test the scary part first**, roughly and cheaply. If the idea fails there, you want to know in minutes. Going back to your runner-up is craft, not defeat.
 - **Let the rule reach everything**: type, colour, sound, transitions, the tiny text nobody reads. That's what makes a piece feel like someone meant it.
@@ -105,13 +122,19 @@ Pick one and commit completely. Averaging two ideas gives you neither.
 
 ### Drive Harmora
 
-1. **Write the idea down first**, in `./harmora-output/<slug>/IDEA.md`. Half a page. Builds are long, and this is what stops the idea being sanded down or forgotten halfway:
+1. **Write the idea down first**, in `./harmora-output/<slug>/IDEA.md`. One page at most. Builds are long, and this is what stops the idea being sanded down or forgotten halfway:
 
    ```markdown
    # <Title>
    Mode: one-shot        (or: wait for approval, if the user asked to see a plan)
    Rule: <the one sentence that makes the decisions>
    Rule reaches: picture / type and captions / sound and music / ending
+   Medium: <what it's made of, and why only this idea wants it>
+   Light and colour: <source, darkest dark, the colour they'll remember, when it changes>
+   Camera and motion: <how the camera behaves; how things move here>
+   Energy: <the curve, with the peak marked>
+   Three frames: <opening / peak / last, sketchable by a stranger>
+   Not like last time: <medium, palette, camera, pace: which three changed>
    Turn and ending: <what is planted, and where it pays off>
    Gift: <the one hidden thing>
    Scary part: <what might not work, and how it was tested>
@@ -120,31 +143,32 @@ Pick one and commit completely. Averaging two ideas gives you neither.
    Invented vs. real: <what is fiction, what was verified and where>
    ```
 
-2. **Follow `skills/harmora/SKILL.md` from Stage 1 to the end** and read only the references this idea needs. `IDEA.md` in one-shot mode counts as the approved plan, so skip the approval checkpoint and keep going until there is a finished `output.mp4`.
+2. **Follow `skills/harmora/SKILL.md` from Stage 1 to the end** and read only the references this idea needs. Its toolbox table (section 2) covers 2D, spatial 3D, WebGL, Blender, characters and footage: choose from it for the medium you saw, not the one you used last. `IDEA.md` in one-shot mode counts as the approved plan, so skip the approval checkpoint and keep going until there is a finished `output.mp4`.
 3. **The rule beats house style.** Hook formulas, caption looks, music packs and pacing advice are defaults you may overrule for the idea. Fact checking, audio and timing sync, loudness, voice clarity and the QA Gate are not.
 4. **Test frames before you render.** Look at rough stills of every shot at the real aspect ratio. Characters cropped by a 9:16 frame are cheap to fix now and expensive later.
-5. **When the QA Gate fails, fix the video**, never the gate or its limits, then render and check again. If a tool, download or provider is unavailable, find another route to the same effect and mention it at the end.
+5. **When the QA Gate fails, fix the video**, never the gate or its limits, then render and check again. The gate limits violent jumps between scenes, not richness: going pale is not how you pass it. If a tool, download or provider is unavailable, find another route to the same effect and mention it at the end.
 
 If the job isn't a video, use whatever suits the medium and keep the rest of this process.
 
-## 7. Meet it as a stranger
+## 8. Meet it as a stranger
 
 Before delivering, look at the real output, not your intentions: watch `output.mp4` if you can open video, otherwise pull frames from the file itself. Transcribe the final mix if you can and compare it with the script. Ask:
 
 - Would I stop for the first two seconds?
 - Does someone who never heard my explanation get the idea?
-- Where does it sag?
+- Where does it sag? Is there any stretch of three seconds where nothing surprises the eye?
+- Seen as a sheet of small frames, does it look rich and varied, or like one pale picture repeated?
 - Is this still the idea I chose, or did production sand it down to something normal?
 
 Fix the weakest thing, then look again. Stop when another pass would change it rather than improve it.
 
-## 8. Hand it over
+## 9. Hand it over
 
 Put the work first and **don't spoil it**: a line to set it up, the thing itself, then the thinking under a clear break, for after they've looked. Explain the idea in a sentence or two, and mention the gift or hint that there is one. Be plain about what you changed, added or couldn't check, including whether you actually heard the audio or only measured it. End with one idea you didn't use, if it's a good one. Skip the list of alternatives and the self-praise.
 
 Then update the sketchbook, briefly:
 
-- **Made:** what it was, its rule, and the moves now spent.
+- **Made:** what it was, its rule, its look (medium, palette, camera, pace), and the moves now spent.
 - **Seeds:** good ideas that lost only because they belonged somewhere else.
 - **Taste:** what the user reacted to, in their own words, once they react. Record silence as unknown, not approval.
 
