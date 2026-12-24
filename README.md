@@ -149,10 +149,23 @@ All skills live in `skills/` and private custom styles live in `harmora-styles/`
 | Skill | Command | Role |
 | :--- | :--- | :--- |
 | **Harmora Studio** | `/harmora` | End-to-end orchestrator connecting scripting, voice, scoring, foley, 2D/3D visuals, QA, and mastered rendering |
+| **Louise, Creative Director** | `/louise` | Finds the idea nobody asked for, commits to it, and drives the whole engine to a finished, QA-passed video without stopping |
 | **Script & Storyboard Lab** | `/harmora-script` | S.C.R.I.P.T. Method briefs, 10-hook workshops, 4-column storyboards, retention audits, and 3-Pass web fact checking |
 | **Reference → Motion** | `/reference-to-motion` | Ingest reference videos, analyze shot rhythm & Style DNA, recreate visual/audio craft, and graduate custom `/harmora-<style>` skills |
 | **Video Motion Graphics** | `/video-motion-graphics` | Bespoke 2D/2.5D/3D Remotion motion graphics, Liquid Glass UI, kinetic typography, data visuals, and transparent captions |
 | **Video Editor** | `/video-editor` | Real footage cutting, beat-locked edits, speed ramps, match cuts, silence vacuums, spatial SFX layering, and mastering |
+
+### Working with Louise
+
+Bring a script, a topic or nothing at all, and leave the *how* open:
+
+```text
+Louise, make a video about why we forget dreams. Surprise me.
+Louise, pitch me three ideas for this script.
+Louise, what would you make?
+```
+
+Louise finds the idea and writes it to `harmora-output/<slug>/IDEA.md`; Harmora builds, checks and renders it in the same run. Past work, unused ideas and your taste are remembered in `louise-sketchbook.md`, which stays on your machine (gitignored).
 
 ---
 

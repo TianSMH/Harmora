@@ -21,6 +21,7 @@ Create or edit a 30–60s video (`1920x1080 @ 30fps` default; `--fps 60`, `--for
 
 | Capability | Slash Command | Use When | Reference to Read |
 | :--- | :--- | :--- | :--- |
+| **Louise, Creative Director** | `/louise` | "Louise", "surprise me", "go wild", "you decide", or any brief that leaves the *how* open. Finds the idea, writes `IDEA.md`, then drives every stage below to a finished video | `../louise/SKILL.md` |
 | **Script & Storyboard Lab** | `/harmora-script` | S.C.R.I.P.T. Method: flexible brief, 10 hooks (6 styles), 4-column storyboard, 5–8s retention interrupts, 3-Pass web Fact Check | `references/script-formulas.md` |
 | **Watch & Imitate Reference** | `/reference-to-motion` | Replicating/learning any TikTok, IG Reel, Short, or `.mp4` via `harmora.mjs ref` + native `read_file` watching | `references/reference-to-motion.md` |
 | **Video Motion Graphics** | `/video-motion-graphics` | Bespoke 2D/2.5D Reels, kinetic typography, Reel captions, animated UI/charts, masks, and overlays on footage | `references/video-motion-graphics.md` |
@@ -66,7 +67,7 @@ Pick the right timeline driver for the request:
 - **Narration-driven (explainers / story Reels):** Follow `references/script-formulas.md` (**S.C.R.I.P.T. Method**): lock the flexible brief + pitch hooks (Top 3 ranked), build the 4-column `STORYBOARD.md` with 5–8s pattern interrupts + spoken one-breath polish, run the **3-Pass `search_web` Fact Check** (`FACT-CHECK.md`) whenever real facts/dates/stats/brands appear, then write `./harmora-output/<slug>/script.json` with per-scene `"delivery"` / `"environment"` (or `"rate"` / `"pitch"`). **Punctuation hygiene:** NEVER use em-dashes (`—`) or en-dashes (`–`); use commas (`,`) or periods (`.`).
 - **Music/Beat-driven or Footage-driven (trendy Reels / video editing):** Follow `references/video-editor.md` using `provider: "silent"` + `bgm.mp3` + `beatMap.json` and/or real clips in `./harmora-output/<slug>/media/`.
 
-**Checkpoint:** Unless `--auto` / one-shot was requested, present the scene/edit plan table and wait for user approval before Stage 2.
+**Checkpoint:** If `./harmora-output/<slug>/IDEA.md` exists with `Mode: one-shot` (written by `/louise`), it is the approved plan: build to its rule and continue without pausing. Otherwise, unless `--auto` / one-shot was requested, present the scene/edit plan table and wait for user approval before Stage 2.
 
 ---
 
